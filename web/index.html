@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hermes Avatar</title>
+  <style>
+    :root {
+      --bg: #111318;
+      --panel: rgba(20, 23, 31, 0.78);
+      --border: rgba(255, 255, 255, 0.12);
+      --fg: #eef1f7;
+      --muted: #9aa3b2;
+      --accent: #7c9cff;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 25%, #1d2230 0%, var(--bg) 72%);
+      color: var(--fg);
+      font: 12px/1.4 system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+    #stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .hud-top {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      pointer-events: none;
+      z-index: 4;
+    }
+    .hud-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      pointer-events: none;
+    }
+    .pill {
+      pointer-events: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 10px;
+      backdrop-filter: blur(8px);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--fg);
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #4ade80;
+    }
+    .dot.loading { background: #facc15; }
+    .dot.error { background: #f87171; }
+    select {
+      background: transparent;
+      color: var(--fg);
+      border: none;
+      outline: none;
+      font: inherit;
+      max-width: 190px;
+    }
+    select option { background: #181c26; color: var(--fg); }
+    .hud-bottom {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      pointer-events: none;
+    }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      pointer-events: auto;
+    }
+    button {
+      background: var(--panel);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 4px 9px;
+      font: inherit;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      transition: border-color 0.15s, background 0.15s;
+    }
+    button:hover { border-color: var(--accent); }
+    button.active {
+      background: rgba(124, 156, 255, 0.25);
+      border-color: var(--accent);
+    }
+    .hint {
+      color: var(--muted);
+      font-size: 11px;
+      pointer-events: none;
+    }
+    #settings-drawer {
+      position: absolute;
+      top: 46px;
+      right: 10px;
+      width: 245px;
+      max-height: calc(100% - 102px);
+      overflow-y: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      backdrop-filter: blur(12px);
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      z-index: 6;
+    }
+    #settings-drawer.open { display: flex; }
+    .drawer-title { display: flex; align-items: center; justify-content: space-between; font-weight: 600; font-size: 12px; }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .field label { color: var(--muted); font-size: 11px; }
+    .field input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .field select { max-width: none; width: 100%; background: rgba(255,255,255,0.06); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; }
+    .toggle-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .toggle { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--fg); cursor: pointer; }
+    .toggle input { accent-color: var(--accent); }
+    #drop-overlay {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(17, 19, 24, 0.72);
+      border: 2px dashed var(--accent);
+      font-size: 15px;
+      font-weight: 600;
+      z-index: 10;
+    }
+    #drop-overlay.visible { display: flex; }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="avatar-canvas"></canvas>
+    <div class="hud-top">
+      <div class="pill">
+        <span id="status-dot" class="dot loading"></span>
+        <span id="status-text">Loading...</span>
+      </div>
+      <div class="hud-group">
+        <div class="pill">
+          <select id="model-select" title="Select VRM"></select>
+          <span id="fps-text" style="color: var(--muted)">-- fps</span>
+        </div>
+        <button id="settings-toggle" title="Customize">⚙</button>
+      </div>
+    </div>
+    <aside id="settings-drawer" aria-label="Avatar Settings">
+      <div class="drawer-title">
+        <span>Customize</span>
+        <button id="reset-settings" style="padding:2px 7px;font-size:11px">Reset</button>
+      </div>
+      <div class="field">
+        <button id="upload-btn" style="width:100%">+ Upload .vrm to library</button>
+        <input id="upload-input" type="file" accept=".vrm" hidden />
+      </div>
+      <div class="field">
+        <label for="bg-select">Background</label>
+        <div class="field-row">
+          <select id="bg-select">
+            <option value="studio">Studio gradient</option>
+            <option value="midnight">Midnight</option>
+            <option value="solid">Solid color</option>
+            <option value="transparent">Transparent</option>
+          </select>
+          <input id="bg-color" type="color" value="#111318" title="Solid background color" />
+        </div>
+      </div>
+      <div class="field">
+        <div class="field-row"><label for="exposure-range">Lighting</label><span id="exposure-val">1.05</span></div>
+        <input id="exposure-range" type="range" min="0.4" max="2.0" step="0.05" value="1.05" />
+      </div>
+      <div class="field">
+        <div class="field-row"><label for="zoom-range">Camera distance</label><span id="zoom-val">1.25</span></div>
+        <input id="zoom-range" type="range" min="0.6" max="2.8" step="0.05" value="1.25" />
+      </div>
+      <div class="field">
+        <div class="field-row"><label for="yoffset-range">Framing height</label><span id="yoffset-val">0.00</span></div>
+        <input id="yoffset-range" type="range" min="-0.3" max="0.3" step="0.01" value="0" />
+      </div>
+      <div class="field">
+        <label>Idle motion</label>
+        <div class="toggle-list">
+          <label class="toggle"><input id="opt-breath" type="checkbox" checked />Breathing</label>
+          <label class="toggle"><input id="opt-blink" type="checkbox" checked />Auto-blink</label>
+          <label class="toggle"><input id="opt-sway" type="checkbox" checked />Head sway</label>
+          <label class="toggle"><input id="opt-arms" type="checkbox" checked />Relax arms</label>
+        </div>
+      </div>
+    </aside>
+    <div class="hud-bottom">
+      <div class="btn-row" id="expr-buttons">
+        <button data-expr="neutral" class="active">neutral</button>
+        <button data-expr="happy">happy</button>
+        <button data-expr="relaxed">relaxed</button>
+        <button data-expr="surprised">surprised</button>
+        <button data-expr="sad">sad</button>
+        <button data-expr="angry">angry</button>
+      </div>
+      <span class="hint">Drag to orbit · Drop any .vrm</span>
+    </div>
+    <div id="drop-overlay">Drop .vrm file to load</div>
+  </div>
+  <script type="module" src="./assets/viewer.bundle.js"></script>
+</body>
+</html>

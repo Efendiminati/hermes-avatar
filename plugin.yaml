@@ -1,0 +1,11 @@
+name: hermes-avatar
+label: Hermes Avatar
+version: 0.1.0
+requires_hermes: ">=0.23.0"
+description: Local 3D VRM avatar renderer, Pocket TTS voice sink, and emotion/VFX layer for Hermes Desktop
+author: Efendiminati
+license: MIT
+kind: standalone
+manifest_version: 1
+provides_tools:
+  - avatar_react

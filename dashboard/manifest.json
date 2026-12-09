@@ -1,0 +1,9 @@
+{
+  "name": "hermes-avatar",
+  "label": "Avatar",
+  "description": "Local VRM avatar renderer and TTS sink",
+  "api": "plugin_api.py",
+  "tab": {
+    "hidden": true
+  }
+}

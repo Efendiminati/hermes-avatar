@@ -1,0 +1,19 @@
+{
+  "name": "hermes-avatar-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:viewer": "esbuild src/viewer.js --bundle --format=esm --sourcemap --outfile=dist/viewer.bundle.js",
+    "build:plugin": "esbuild src/desktop-plugin.jsx --bundle --format=esm --jsx=automatic --minify-syntax --external:@hermes/plugin-sdk --external:react --external:react/jsx-runtime --outfile=../desktop/plugin.js",
+    "build": "npm run build:viewer && npm run build:plugin"
+  },
+  "dependencies": {
+    "@pixiv/three-vrm": "^3.3.0",
+    "@pixiv/three-vrm-animation": "^3.6.1",
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

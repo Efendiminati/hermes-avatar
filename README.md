@@ -1,0 +1,56 @@
+# Hermes Avatar
+
+Local **3D VRM avatar**, **Pocket TTS** voice sink, and **emotion/VFX** layer for Hermes Desktop — packaged as a combined **Hermes Desktop UI plugin**, **dashboard backend API**, and **`avatar_react` agent tool**.
+
+Hermes Agent stays the brain and tool runner; the avatar and TTS layer is a downstream display/audio sink only (never an external chat proxy).
+
+## Features
+
+- **Docked Right Pane, Floating Overlay & `/avatar` Settings Page**: right-side workspace pane beside chat, draggable/resizable floating overlay mode, sidebar **Avatar** tab, status-bar chip, and `⌘K` commands.
+- **3D VRM 0.x / 1.0 Renderer** (`three` + `@pixiv/three-vrm`): auto-blink, idle breathing & sway, relaxed arms, cursor look-at, idle sleep/snore timer, headpat/poke click interactions, anime canvas VFX (sparkles, vein, `!`, sweatdrop), per-model material tinting & mesh visibility toggles, and `.vrma` animation clips + procedural gesture presets (`wave`, `nod`, `shake`, `bow`, `cheer`).
+- **Model Library & 1-Click Catalog**: drag-and-drop or upload `.vrm` models, or download directly from the built-in catalog (`Annie`, `Andrew`, `Seed-san`, `VRM 1.0 Sample`).
+- **Local Pocket TTS + Real-Time Lip-Sync**: spawns a local `pocket-tts` worker (`127.0.0.1:8766`) with WebAudio `AnalyserNode` formant-band lip-sync (`aa`/`ih`/`ou`), 30+ voices (Kyutai + 19 Animama female `.safetensors` voice states + custom `.safetensors`/`.wav` upload), smart speech mode, and 6 lip-sync sliders.
+- **Auto Emotions & Speech Summarizer**: inline `[mood:*]` tag parser + optional local Ollama classifier/summarizer (`qwen3.5:4b`, `think: false`) driving facial expressions and upper-body posture.
+- **`avatar_react` Agent Tool**: lets Hermes trigger expressions, anime VFX, sleep/wake, headpat/poke, and gestures/`.vrma` clips directly from tool calls.
+
+## Install
+
+### As a Hermes Plugin (Desktop UI + Backend API + `avatar_react` Tool)
+```bash
+hermes plugins install https://github.com/Efendiminati/hermes-avatar
+hermes plugins enable hermes-avatar
+```
+Then in Hermes Desktop: `Ctrl+K` / `⌘K` → **Reload desktop plugins** (and restart the gateway so the backend API and `avatar_react` tool load).
+
+### Optional Local Backends
+- **Pocket TTS**: place `pocket-tts` / `pocket-tts.exe` in `bin/pocket-tts/` or on `PATH` — the backend auto-starts it on `127.0.0.1:8766` when TTS is used.
+- **Ollama (Auto Emotions / Smart Speech)**: runs against local `http://127.0.0.1:11434/api/chat` (default model `qwen3.5:4b`).
+
+## Layout
+
+```
+├── plugin.yaml                 # Hermes plugin manifest (declares avatar_react)
+├── __init__.py                 # Agent-side avatar_react tool registration
+├── desktop/plugin.js           # Bundled Hermes Desktop UI plugin (@hermes/plugin-sdk + three-vrm)
+├── dashboard/
+│   ├── manifest.json           # Dashboard API manifest
+│   └── plugin_api.py           # FastAPI router (/api/plugins/hermes-avatar)
+└── web/                        # Vite/esbuild source (Three.js + @pixiv/three-vrm)
+```
+
+## Disclosure
+
+- **Filesystem**: Reads and writes `assets/settings.json`, uploaded/downloaded `.vrm` models (`assets/models/`), `.vrma` clips (`assets/animations/`), custom voice files (`assets/voices/`), and the reaction bridge file (`web/dist/reaction.json`) inside the plugin directory.
+- **Subprocesses**: When TTS is invoked and a `pocket-tts` binary exists in `bin/pocket-tts/` or on `PATH`, spawns `pocket-tts serve --host 127.0.0.1 --port 8766 --language english_2026-04 --default-voice <voice>`.
+- **Network & credentials**: Communicates on localhost with `http://127.0.0.1:8766` (Pocket TTS) and `http://127.0.0.1:11434` (optional local Ollama). Outbound HTTPS requests happen only on explicit user action: downloading a catalog or user-supplied `.vrm` via `POST /models/download`, or Pocket TTS fetching a selected remote `.safetensors` voice state from `downloads.animama.ai`. Collects zero telemetry, requires no API keys or environment variables, and has no self-updater.
+
+## Credits
+
+- **[Animama](https://github.com/raymond-van/animama)** (`raymond-van/animama`) — inspiration, the `Annie.vrm` and `Andrew.vrm` VRoid presets in the built-in model catalog, and the 19 `english_2026-04` female Pocket TTS `.safetensors` voice states hosted at `downloads.animama.ai` (CC-BY-4.0 / CSTR VCTK via Kyutai & Animama).
+- **[Kyutai Labs — Pocket TTS](https://github.com/kyutai-labs/pocket-tts)** — local TTS engine.
+- **[Pixiv — `@pixiv/three-vrm` & `@pixiv/three-vrm-animation`](https://github.com/pixiv/three-vrm)** & **[Three.js](https://threejs.org/)** — VRM/VRMA rendering.
+- **VRM Consortium** — `Seed-san` and `VRM1_Constraint_Twist_Sample` (CC0 1.0) catalog models.
+
+## License
+
+MIT

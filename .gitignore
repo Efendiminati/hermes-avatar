@@ -1,0 +1,12 @@
+node_modules/
+web/dist/
+bin/
+__pycache__/
+*.pyc
+.venv/
+.hermes-project/
+assets/settings.json
+assets/models/*.vrm
+assets/animations/*.vrma
+assets/voices/*.safetensors
+assets/voices/*.wav
