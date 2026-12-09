@@ -7,15 +7,19 @@ Loaded via importlib.util.spec_from_file_location (no package relative imports).
 from __future__ import annotations
 
 import base64
+import http.client
+import ipaddress
 import json
 import mimetypes
 import os
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -267,18 +271,34 @@ def list_models() -> dict:
     return {"models": models}
 
 
+async def _read_upload_bounded(file: UploadFile, max_bytes: int, limit_label: str) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(256 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"{limit_label} exceeds {max_bytes // (1024 * 1024)} MB limit",
+            )
+        chunks.append(chunk)
+    data = b"".join(chunks)
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file")
+    return data
+
+
 @router.post("/models/upload")
 async def upload_model(file: UploadFile = File(...)) -> dict:
     if not file.filename or not file.filename.lower().endswith(".vrm"):
         raise HTTPException(status_code=400, detail="Only .vrm files are supported")
     safe_name = _sanitize_vrm_filename(file.filename)
+    data = await _read_upload_bounded(file, MAX_VRM_BYTES, "VRM file")
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     dest = (MODELS_DIR / safe_name).resolve()
-    data = await file.read()
-    if len(data) > MAX_VRM_BYTES:
-        raise HTTPException(status_code=413, detail="VRM file exceeds 150 MB limit")
-    if not data:
-        raise HTTPException(status_code=400, detail="Empty file")
     dest.write_bytes(data)
     _save_settings({"default_model": safe_name})
     return {
@@ -300,6 +320,116 @@ def list_model_catalog() -> dict:
     return {"catalog": items}
 
 
+def _is_public_ip(ip_str: str) -> bool:
+    if "%" in ip_str:
+        return False
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return bool(
+        ip.is_global
+        and not (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        )
+    )
+
+
+def _validate_and_resolve_public_url(url: str) -> list[str]:
+    if not url or any(ch.isspace() or ord(ch) < 32 for ch in url):
+        raise HTTPException(status_code=400, detail="Valid http(s) URL required")
+    parsed = urllib.parse.urlsplit(url)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"} or not parsed.hostname:
+        raise HTTPException(status_code=400, detail="Valid http(s) URL required")
+    if parsed.username is not None or parsed.password is not None:
+        raise HTTPException(status_code=400, detail="URL credentials are not allowed")
+    try:
+        port = parsed.port or (443 if scheme == "https" else 80)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid URL port") from exc
+
+    try:
+        infos = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise HTTPException(status_code=502, detail=f"Download failed: {exc}") from exc
+
+    resolved_ips: list[str] = []
+    for info in infos:
+        ip_str = info[4][0]
+        if not _is_public_ip(ip_str):
+            raise HTTPException(status_code=400, detail="URL resolves to a disallowed non-public address")
+        if ip_str not in resolved_ips:
+            resolved_ips.append(ip_str)
+    if not resolved_ips:
+        raise HTTPException(status_code=400, detail="URL host did not resolve")
+    return resolved_ips
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _fetch_public_url(url: str, max_bytes: int, timeout: float = 90.0, max_redirects: int = 5) -> bytes:
+    current_url = url
+    for _ in range(max_redirects + 1):
+        pinned_ip = _validate_and_resolve_public_url(current_url)[0]
+
+        class _PinnedHTTPConnection(http.client.HTTPConnection):
+            def _create_connection(self, address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None):
+                return socket.create_connection((pinned_ip, address[1]), timeout, source_address)
+
+        class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+            def _create_connection(self, address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None):
+                return socket.create_connection((pinned_ip, address[1]), timeout, source_address)
+
+        class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+            def http_open(self, req):
+                return self.do_open(_PinnedHTTPConnection, req)
+
+        class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+            def https_open(self, req):
+                return self.do_open(_PinnedHTTPSConnection, req, context=self._context)
+
+        opener = urllib.request.build_opener(_PinnedHTTPHandler, _PinnedHTTPSHandler, _NoRedirectHandler)
+        req = urllib.request.Request(current_url, headers={"User-Agent": "HermesAvatar/0.1"})
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                chunks: list[bytes] = []
+                total = 0
+                while True:
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise HTTPException(status_code=413, detail="VRM file exceeds 150 MB limit")
+                    chunks.append(chunk)
+                return b"".join(chunks)
+        except HTTPException:
+            raise
+        except urllib.error.HTTPError as exc:
+            location = exc.headers.get("Location") if exc.headers else None
+            code = exc.code
+            exc.close()
+            if code in {301, 302, 303, 307, 308} and location:
+                current_url = urllib.parse.urljoin(current_url, location)
+                continue
+            raise HTTPException(status_code=502, detail=f"Download failed: HTTP {code}") from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Download failed: {exc}") from exc
+
+    raise HTTPException(status_code=502, detail="Download failed: too many redirects")
+
+
 @router.post("/models/download")
 def download_model(payload: dict[str, Any]) -> dict:
     catalog_id = str(payload.get("id") or "").strip()
@@ -313,31 +443,12 @@ def download_model(payload: dict[str, Any]) -> dict:
         url = match["url"]
         raw_name = match["name"]
 
-    if not url or not (url.startswith("http://") or url.startswith("https://")):
-        raise HTTPException(status_code=400, detail="Valid http(s) URL required")
     if not raw_name:
         leaf = url.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
         raw_name = leaf or "downloaded.vrm"
     safe_name = _sanitize_vrm_filename(raw_name)
 
-    req = urllib.request.Request(url, headers={"User-Agent": "HermesAvatar/0.1"})
-    try:
-        with urllib.request.urlopen(req, timeout=90.0) as resp:
-            chunks: list[bytes] = []
-            total = 0
-            while True:
-                chunk = resp.read(256 * 1024)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > MAX_VRM_BYTES:
-                    raise HTTPException(status_code=413, detail="VRM file exceeds 150 MB limit")
-                chunks.append(chunk)
-            data = b"".join(chunks)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Download failed: {exc}") from exc
+    data = _fetch_public_url(url, max_bytes=MAX_VRM_BYTES, timeout=90.0)
 
     if len(data) < 12 or data[:4] != b"glTF":
         raise HTTPException(status_code=400, detail="Downloaded file is not a valid glTF/VRM binary")
@@ -397,11 +508,7 @@ async def upload_animation(file: UploadFile = File(...)) -> dict:
     if not file.filename or not file.filename.lower().endswith(".vrma"):
         raise HTTPException(status_code=400, detail="Only .vrma files are supported")
     safe_name = _sanitize_ext_filename(file.filename, (".vrma",), "anim")
-    data = await file.read()
-    if not data:
-        raise HTTPException(status_code=400, detail="Empty file")
-    if len(data) > MAX_VRMA_BYTES:
-        raise HTTPException(status_code=413, detail="VRMA file exceeds 50 MB limit")
+    data = await _read_upload_bounded(file, MAX_VRMA_BYTES, "VRMA file")
     ANIMATIONS_DIR.mkdir(parents=True, exist_ok=True)
     dest = (ANIMATIONS_DIR / safe_name).resolve()
     dest.write_bytes(data)
@@ -449,11 +556,7 @@ async def upload_custom_voice(file: UploadFile = File(...)) -> dict:
     if ext not in {".safetensors", ".wav"}:
         raise HTTPException(status_code=400, detail="Only .safetensors or .wav voice files are supported")
     safe_name = _sanitize_ext_filename(fname, (".safetensors", ".wav"), "voice")
-    data = await file.read()
-    if not data:
-        raise HTTPException(status_code=400, detail="Empty file")
-    if len(data) > MAX_VOICE_BYTES:
-        raise HTTPException(status_code=413, detail="Voice file exceeds 50 MB limit")
+    data = await _read_upload_bounded(file, MAX_VOICE_BYTES, "Voice file")
     VOICES_DIR.mkdir(parents=True, exist_ok=True)
     dest = (VOICES_DIR / safe_name).resolve()
     dest.write_bytes(data)
@@ -646,8 +749,6 @@ def tts_speak(payload: dict[str, Any], request: Request) -> dict:
     if len(text) > 1200:
         text = text[:1200]
     voice = str(payload.get("voice") or _load_settings().get("tts_voice") or "azelma").strip()
-    if not _ensure_pocket_tts(wait_s=10.0):
-        raise HTTPException(status_code=503, detail="Pocket TTS server is starting or unavailable")
     fields: dict[str, str] = {"text": text}
     files: dict[str, tuple[str, bytes, str]] = {}
     if voice.startswith("custom:"):
@@ -656,10 +757,15 @@ def tts_speak(payload: dict[str, Any], request: Request) -> dict:
         if path.suffix.lower() == ".wav":
             files["voice_wav"] = (path.name, path.read_bytes(), "audio/wav")
         else:
-            base = str(request.base_url).rstrip("/")
-            fields["voice_url"] = f"{base}/api/plugins/hermes-avatar/voices/file/{path.name}"
+            port = request.url.port
+            loopback_base = f"http://127.0.0.1:{port}" if port else "http://127.0.0.1"
+            fields["voice_url"] = f"{loopback_base}/api/plugins/hermes-avatar/voices/file/{path.name}"
     elif voice:
+        if voice not in POCKET_TTS_VOICES:
+            raise HTTPException(status_code=400, detail=f"Unknown voice: {voice}")
         fields["voice_url"] = ANIMAMA_FEMALE_VOICES.get(voice, voice)
+    if not _ensure_pocket_tts(wait_s=10.0):
+        raise HTTPException(status_code=503, detail="Pocket TTS server is starting or unavailable")
     body, content_type = _encode_multipart(fields, files or None)
     req = urllib.request.Request(
         f"{POCKET_TTS_URL}/tts",
