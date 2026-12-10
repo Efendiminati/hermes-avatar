@@ -111,6 +111,17 @@ class TestTtsVoiceAndUploadBounds(unittest.TestCase):
             self.assertEqual(res4.status_code, 200, res4.text)
             self.assertTrue((self.models_dir / "ok.vrm").is_file())
 
+    def test_partial_settings_preserves_tts_speed_and_pitch(self) -> None:
+        with patch.object(plugin_api, "SETTINGS_PATH", self.settings_path):
+            res = self.client.post("/settings", json={"tts_speed": 1.35, "tts_pitch": -2.5})
+            self.assertEqual(res.status_code, 200, res.text)
+            res2 = self.client.post("/settings", json={"overlay_x": 42.0})
+            self.assertEqual(res2.status_code, 200, res2.text)
+            got = self.client.get("/settings").json()["settings"]
+            self.assertEqual(got["tts_speed"], 1.35)
+            self.assertEqual(got["tts_pitch"], -2.5)
+            self.assertEqual(got["overlay_x"], 42.0)
+
 
 if __name__ == "__main__":
     unittest.main()

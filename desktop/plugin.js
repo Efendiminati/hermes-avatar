@@ -31176,7 +31176,9 @@ function createTtsPlayer({
         }
         finish(!0);
       };
-      cancelMediaPlay = abortFn, el.onended = () => finish(!0), el.onerror = () => finish(!1), el.src = url, el.preservesPitch = !0, el.mozPreservesPitch = !0, el.webkitPreservesPitch = !0, el.playbackRate = Math.max(0.25, Math.min(4, speed / actualRatio)), setPlaying(!0), startLipLoop();
+      cancelMediaPlay = abortFn, el.onended = () => finish(!0), el.onerror = () => finish(!1);
+      let rate = Math.max(0.25, Math.min(4, speed / actualRatio));
+      el.defaultPlaybackRate = rate, el.src = url, el.preservesPitch = !0, el.mozPreservesPitch = !0, el.webkitPreservesPitch = !0, el.playbackRate = rate, setPlaying(!0), startLipLoop();
       let p = el.play();
       p && typeof p.catch == "function" && p.catch(() => finish(!1));
     });
@@ -32611,7 +32613,7 @@ var ID = "hermes-avatar", POCKET_VOICES = [
   "javert",
   "michael",
   "paul"
-], $agentState = atom("idle"), $isSleeping = atom(!1), $animations = atom([]), $activeAnimation = atom(""), $modelCatalog = atom([]), $customVoices = atom([]), $activeTool = atom(""), $settingsOpen = atom(!1), $resetCamSeq = atom(0), $exprOverride = atom("neutral"), $speakTick = atom(0), $ttsMuted = atom(!1), $ttsPlaying = atom(!1), $lastMood = atom(null), $settings = atom({ ...DEFAULT_SETTINGS }), $models = atom([]), $selectedModel = atom(""), $modelInspect = atom({ model: "", materials: [], meshes: [] }), $ttsReady = atom(!1), $ttsVoices = atom(POCKET_VOICES), $backendOffline = atom(!1), pluginCtx = null, disposePane = null, activeTtsPlayer = null, activeEngine = null, activeSettings = { ...DEFAULT_SETTINGS }, activeSaveTimer = null, serverSettingsSynced = !1, localSettingsDirty = !1, LOCAL_DISPLAY_KEYS = [
+], $agentState = atom("idle"), $isSleeping = atom(!1), $animations = atom([]), $activeAnimation = atom(""), $modelCatalog = atom([]), $customVoices = atom([]), $activeTool = atom(""), $settingsOpen = atom(!1), $resetCamSeq = atom(0), $exprOverride = atom("neutral"), $speakTick = atom(0), $ttsMuted = atom(!1), $ttsPlaying = atom(!1), $lastMood = atom(null), $settings = atom({ ...DEFAULT_SETTINGS }), $models = atom([]), $selectedModel = atom(""), $modelInspect = atom({ model: "", materials: [], meshes: [] }), $ttsReady = atom(!1), $ttsVoices = atom(POCKET_VOICES), $backendOffline = atom(!1), pluginCtx = null, disposePane = null, activeTtsPlayer = null, activeEngine = null, activeSettings = { ...DEFAULT_SETTINGS }, activeSaveTimer = null, pendingServerPatch = {}, serverSettingsSynced = !1, localSettingsDirty = !1, LOCAL_DISPLAY_KEYS = [
   "display_mode",
   "last_visible_mode",
   "overlay_x",
@@ -32662,19 +32664,20 @@ var activeHandlers = {
   uploadVrm: null,
   resetSettings: null
 }, hadMessageDeltas = !1, replyTextBuf = "", earlyClassified = !1, classifyGen = 0;
-function persistSharedSettings(next, reframe = !1) {
+function persistSharedSettings(next, reframe = !1, serverPatch = next) {
   localSettingsDirty = !0, $settings.set(next), activeSettings = next, activeEngine?.setSettings(next, reframe), syncPaneRegistration(next.display_mode || "pane");
   try {
     pluginCtx?.storage?.set("settings", next);
   } catch {
   }
-  clearTimeout(activeSaveTimer), activeSaveTimer = setTimeout(() => {
-    pluginCtx?.rest("/settings", { method: "POST", body: next, timeoutMs: 8e3 }).catch(() => {
+  Object.assign(pendingServerPatch, serverPatch), clearTimeout(activeSaveTimer), activeSaveTimer = setTimeout(() => {
+    let body = pendingServerPatch;
+    pendingServerPatch = {}, pluginCtx?.rest("/settings", { method: "POST", body, timeoutMs: 8e3 }).catch(() => {
     });
   }, 200);
 }
 function patchSharedSettings(partial, reframe = !1) {
-  persistSharedSettings({ ...$settings.get(), ...partial }, reframe);
+  persistSharedSettings({ ...$settings.get(), ...partial }, reframe, partial);
 }
 function applyEmotionResult(res) {
   if (res && ($lastMood.set(res), activeSettings.emotion_enabled && res.emotion && res.emotion !== "neutral")) {
@@ -33300,20 +33303,30 @@ function AvatarPane({ mode = "pane", orbitUnlocked = !0 } = {}) {
       } catch {
       }
     })(), (async () => {
-      let merged = { ...$settings.get() };
+      let merged = { ...$settings.get() }, pullServerSettings = async () => {
+        let sData = await pluginCtx.rest("/settings", { timeoutMs: 8e3 });
+        if (cancelled || localSettingsDirty || !sData?.settings) return !1;
+        serverSettingsSynced = !0;
+        let cur = $settings.get(), cached = pluginCtx?.storage?.get("settings", null);
+        merged = { ...DEFAULT_SETTINGS, ...sData.settings };
+        for (let k of LOCAL_DISPLAY_KEYS)
+          (cached && cached[k] !== void 0 || sData.settings[k] === void 0 && cur[k] !== void 0) && (merged[k] = cur[k]);
+        lastServerExpr = merged.default_expression || "neutral", setSettingsState(merged);
+        try {
+          pluginCtx?.storage?.set("settings", merged);
+        } catch {
+        }
+        return engine.setSettings(merged, !1), tts.setVolume(merged.tts_volume ?? 0.9), tts.setSpeed(merged.tts_speed ?? 1), tts.setPitch(merged.tts_pitch ?? 0), tts.setVoice(merged.tts_voice || "azelma"), $exprOverride.set(lastServerExpr), syncPaneRegistration(merged.display_mode || "pane"), !0;
+      };
       if (pluginCtx?.rest) {
         if (!serverSettingsSynced && !localSettingsDirty)
           try {
-            let sData = await pluginCtx.rest("/settings", { timeoutMs: 8e3 });
-            if (!cancelled && !localSettingsDirty && sData?.settings) {
-              serverSettingsSynced = !0;
-              let cur = $settings.get(), cached = pluginCtx?.storage?.get("settings", null);
-              merged = { ...DEFAULT_SETTINGS, ...sData.settings };
-              for (let k of LOCAL_DISPLAY_KEYS)
-                (cached && cached[k] !== void 0 || sData.settings[k] === void 0 && cur[k] !== void 0) && (merged[k] = cur[k]);
-              lastServerExpr = merged.default_expression || "neutral", setSettingsState(merged), engine.setSettings(merged, !1), $exprOverride.set(lastServerExpr), syncPaneRegistration(merged.display_mode || "pane");
-            }
+            await pullServerSettings();
           } catch {
+            setTimeout(() => {
+              !cancelled && !localSettingsDirty && !serverSettingsSynced && pullServerSettings().catch(() => {
+              });
+            }, 4e3);
           }
         else
           engine.setSettings(merged, !1);
@@ -34239,7 +34252,7 @@ var desktop_plugin_default = {
   id: ID,
   name: "Hermes Avatar",
   register(ctx) {
-    pluginCtx = ctx, serverSettingsSynced = !1, localSettingsDirty = !1;
+    pluginCtx = ctx, pendingServerPatch = {}, serverSettingsSynced = !1, localSettingsDirty = !1;
     let cached = ctx.storage?.get("settings", null);
     if (cached && typeof cached == "object") {
       let merged = { ...DEFAULT_SETTINGS, ...cached };

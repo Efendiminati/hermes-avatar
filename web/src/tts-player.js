@@ -299,11 +299,13 @@ export function createTtsPlayer({
 
       el.onended = () => finish(true);
       el.onerror = () => finish(false);
+      const rate = Math.max(0.25, Math.min(4.0, speed / actualRatio));
+      el.defaultPlaybackRate = rate;
       el.src = url;
       el.preservesPitch = true;
       el.mozPreservesPitch = true;
       el.webkitPreservesPitch = true;
-      el.playbackRate = Math.max(0.25, Math.min(4.0, speed / actualRatio));
+      el.playbackRate = rate;
       setPlaying(true);
       startLipLoop();
       const p = el.play();

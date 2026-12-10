@@ -60,6 +60,7 @@ let activeTtsPlayer = null;
 let activeEngine = null;
 let activeSettings = { ...DEFAULT_SETTINGS };
 let activeSaveTimer = null;
+let pendingServerPatch = {};
 let serverSettingsSynced = false;
 let localSettingsDirty = false;
 const LOCAL_DISPLAY_KEYS = [
@@ -140,7 +141,7 @@ let replyTextBuf = '';
 let earlyClassified = false;
 let classifyGen = 0;
 
-function persistSharedSettings(next, reframe = false) {
+function persistSharedSettings(next, reframe = false, serverPatch = next) {
   localSettingsDirty = true;
   $settings.set(next);
   activeSettings = next;
@@ -151,16 +152,19 @@ function persistSharedSettings(next, reframe = false) {
   } catch {
     // ignore
   }
+  Object.assign(pendingServerPatch, serverPatch);
   clearTimeout(activeSaveTimer);
   activeSaveTimer = setTimeout(() => {
+    const body = pendingServerPatch;
+    pendingServerPatch = {};
     pluginCtx
-      ?.rest('/settings', { method: 'POST', body: next, timeoutMs: 8000 })
+      ?.rest('/settings', { method: 'POST', body, timeoutMs: 8000 })
       .catch(() => {});
   }, 200);
 }
 
 function patchSharedSettings(partial, reframe = false) {
-  persistSharedSettings({ ...$settings.get(), ...partial }, reframe);
+  persistSharedSettings({ ...$settings.get(), ...partial }, reframe, partial);
 }
 
 function applyEmotionResult(res) {
@@ -947,30 +951,43 @@ function AvatarPane({ mode = 'pane', orbitUnlocked = true } = {}) {
     })();
     (async () => {
       let merged = { ...$settings.get() };
+      const pullServerSettings = async () => {
+        const sData = await pluginCtx.rest('/settings', { timeoutMs: 8000 });
+        if (cancelled || localSettingsDirty || !sData?.settings) return false;
+        serverSettingsSynced = true;
+        const cur = $settings.get();
+        const cached = pluginCtx?.storage?.get('settings', null);
+        merged = { ...DEFAULT_SETTINGS, ...sData.settings };
+        for (const k of LOCAL_DISPLAY_KEYS) {
+          if (cached && cached[k] !== undefined) {
+            merged[k] = cur[k];
+          } else if (sData.settings[k] === undefined && cur[k] !== undefined) {
+            merged[k] = cur[k];
+          }
+        }
+        lastServerExpr = merged.default_expression || 'neutral';
+        setSettingsState(merged);
+        try { pluginCtx?.storage?.set('settings', merged); } catch { /* ignore */ }
+        engine.setSettings(merged, false);
+        tts.setVolume(merged.tts_volume ?? 0.9);
+        tts.setSpeed(merged.tts_speed ?? 1.0);
+        tts.setPitch(merged.tts_pitch ?? 0.0);
+        tts.setVoice(merged.tts_voice || 'azelma');
+        $exprOverride.set(lastServerExpr);
+        syncPaneRegistration(merged.display_mode || 'pane');
+        return true;
+      };
       if (pluginCtx?.rest) {
         if (!serverSettingsSynced && !localSettingsDirty) {
           try {
-            const sData = await pluginCtx.rest('/settings', { timeoutMs: 8000 });
-            if (!cancelled && !localSettingsDirty && sData?.settings) {
-              serverSettingsSynced = true;
-              const cur = $settings.get();
-              const cached = pluginCtx?.storage?.get('settings', null);
-              merged = { ...DEFAULT_SETTINGS, ...sData.settings };
-              for (const k of LOCAL_DISPLAY_KEYS) {
-                if (cached && cached[k] !== undefined) {
-                  merged[k] = cur[k];
-                } else if (sData.settings[k] === undefined && cur[k] !== undefined) {
-                  merged[k] = cur[k];
-                }
-              }
-              lastServerExpr = merged.default_expression || 'neutral';
-              setSettingsState(merged);
-              engine.setSettings(merged, false);
-              $exprOverride.set(lastServerExpr);
-              syncPaneRegistration(merged.display_mode || 'pane');
-            }
+            await pullServerSettings();
           } catch {
-            // backend may not be enabled yet
+            // Gateway may still be booting; retry once after 4s.
+            setTimeout(() => {
+              if (!cancelled && !localSettingsDirty && !serverSettingsSynced) {
+                pullServerSettings().catch(() => {});
+              }
+            }, 4000);
           }
         } else {
           engine.setSettings(merged, false);
@@ -1896,6 +1913,7 @@ export default {
   name: 'Hermes Avatar',
   register(ctx) {
     pluginCtx = ctx;
+    pendingServerPatch = {};
     serverSettingsSynced = false;
     localSettingsDirty = false;
     const cached = ctx.storage?.get('settings', null);

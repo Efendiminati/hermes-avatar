@@ -10,3 +10,5 @@ assets/models/*.vrm
 assets/animations/*.vrma
 assets/voices/*.safetensors
 assets/voices/*.wav
+graphify-out/
+.agent-lock
