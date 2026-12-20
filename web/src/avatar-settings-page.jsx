@@ -892,6 +892,39 @@ export function AvatarSettingsPage({ atoms, actions }) {
               />
             </div>
           </div>
+          <PageCheck
+            label="Auto language: speak each sentence with the TR or EN voice below"
+            checked={settings.tts_auto_language !== false}
+            onChange={(v) => actions.patchSettings({ tts_auto_language: v })}
+          />
+          {settings.tts_auto_language !== false && (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <span style={{ fontSize: 12 }}>English voice</span>
+                <select
+                  value={settings.tts_voice_en || 'edge:EmmaMultilingual'}
+                  onChange={(e) => actions.patchSettings({ tts_voice_en: e.target.value })}
+                  style={inputStyle}
+                >
+                  {ttsVoices.filter((v) => !v.startsWith('edge:tr-')).map((v) => (
+                    <option key={v} value={v}>{v}</option>
+                  ))}
+                </select>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <span style={{ fontSize: 12 }}>Turkish voice</span>
+                <select
+                  value={settings.tts_voice_tr || 'edge:tr-Emel'}
+                  onChange={(e) => actions.patchSettings({ tts_voice_tr: e.target.value })}
+                  style={inputStyle}
+                >
+                  {ttsVoices.filter((v) => v.startsWith('edge:tr-')).map((v) => (
+                    <option key={v} value={v}>{v}</option>
+                  ))}
+                </select>
+              </div>
+            </>
+          )}
           {(customVoices.length > 0 || voiceMsg) && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               {customVoices.map((cv) => (

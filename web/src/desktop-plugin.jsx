@@ -1838,6 +1838,39 @@ function AvatarPane({ mode = 'pane', orbitUnlocked = true } = {}) {
                 </optgroup>
               </select>
             </div>
+            <CheckRow
+              label="Auto language (TR / EN voice per sentence)"
+              checked={settings.tts_auto_language !== false}
+              onChange={(v) => patchSettings({ tts_auto_language: v })}
+            />
+            {settings.tts_auto_language !== false && (
+              <>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                  <span style={{ color: '#9ca3af' }}>EN voice</span>
+                  <select
+                    value={settings.tts_voice_en || 'edge:EmmaMultilingual'}
+                    onChange={(e) => patchSettings({ tts_voice_en: e.target.value })}
+                    style={selectStyle}
+                  >
+                    {ttsVoices.filter((v) => !v.startsWith('edge:tr-')).map((v) => (
+                      <option key={v} value={v}>{v}</option>
+                    ))}
+                  </select>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                  <span style={{ color: '#9ca3af' }}>TR voice</span>
+                  <select
+                    value={settings.tts_voice_tr || 'edge:tr-Emel'}
+                    onChange={(e) => patchSettings({ tts_voice_tr: e.target.value })}
+                    style={selectStyle}
+                  >
+                    {ttsVoices.filter((v) => v.startsWith('edge:tr-')).map((v) => (
+                      <option key={v} value={v}>{v}</option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
               <span style={{ color: '#9ca3af' }}>Mode</span>
               <select

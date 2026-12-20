@@ -30614,6 +30614,9 @@ var DEFAULT_SETTINGS = {
   default_expression: "neutral",
   tts_enabled: !0,
   tts_voice: "azelma",
+  tts_auto_language: !0,
+  tts_voice_en: "edge:EmmaMultilingual",
+  tts_voice_tr: "edge:tr-Emel",
   tts_volume: 0.9,
   tts_speed: 1,
   tts_pitch: 0,
@@ -32490,6 +32493,40 @@ function AvatarSettingsPage({ atoms, actions }) {
                 )
               ] })
             ] }),
+            /* @__PURE__ */ jsx(
+              PageCheck,
+              {
+                label: "Auto language: speak each sentence with the TR or EN voice below",
+                checked: settings.tts_auto_language !== !1,
+                onChange: (v) => actions.patchSettings({ tts_auto_language: v })
+              }
+            ),
+            settings.tts_auto_language !== !1 && /* @__PURE__ */ jsxs(Fragment, { children: [
+              /* @__PURE__ */ jsxs("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }, children: [
+                /* @__PURE__ */ jsx("span", { style: { fontSize: 12 }, children: "English voice" }),
+                /* @__PURE__ */ jsx(
+                  "select",
+                  {
+                    value: settings.tts_voice_en || "edge:EmmaMultilingual",
+                    onChange: (e) => actions.patchSettings({ tts_voice_en: e.target.value }),
+                    style: inputStyle,
+                    children: ttsVoices.filter((v) => !v.startsWith("edge:tr-")).map((v) => /* @__PURE__ */ jsx("option", { value: v, children: v }, v))
+                  }
+                )
+              ] }),
+              /* @__PURE__ */ jsxs("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }, children: [
+                /* @__PURE__ */ jsx("span", { style: { fontSize: 12 }, children: "Turkish voice" }),
+                /* @__PURE__ */ jsx(
+                  "select",
+                  {
+                    value: settings.tts_voice_tr || "edge:tr-Emel",
+                    onChange: (e) => actions.patchSettings({ tts_voice_tr: e.target.value }),
+                    style: inputStyle,
+                    children: ttsVoices.filter((v) => v.startsWith("edge:tr-")).map((v) => /* @__PURE__ */ jsx("option", { value: v, children: v }, v))
+                  }
+                )
+              ] })
+            ] }),
             (customVoices.length > 0 || voiceMsg) && /* @__PURE__ */ jsxs("div", { style: { display: "flex", flexDirection: "column", gap: 4 }, children: [
               customVoices.map((cv) => /* @__PURE__ */ jsxs(
                 "div",
@@ -34307,6 +34344,40 @@ function AvatarPane({ mode = "pane", orbitUnlocked = !0 } = {}) {
                       ]
                     }
                   )
+                ] }),
+                /* @__PURE__ */ jsx2(
+                  CheckRow,
+                  {
+                    label: "Auto language (TR / EN voice per sentence)",
+                    checked: settings.tts_auto_language !== !1,
+                    onChange: (v) => patchSettings({ tts_auto_language: v })
+                  }
+                ),
+                settings.tts_auto_language !== !1 && /* @__PURE__ */ jsxs2(Fragment2, { children: [
+                  /* @__PURE__ */ jsxs2("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }, children: [
+                    /* @__PURE__ */ jsx2("span", { style: { color: "#9ca3af" }, children: "EN voice" }),
+                    /* @__PURE__ */ jsx2(
+                      "select",
+                      {
+                        value: settings.tts_voice_en || "edge:EmmaMultilingual",
+                        onChange: (e) => patchSettings({ tts_voice_en: e.target.value }),
+                        style: selectStyle,
+                        children: ttsVoices.filter((v) => !v.startsWith("edge:tr-")).map((v) => /* @__PURE__ */ jsx2("option", { value: v, children: v }, v))
+                      }
+                    )
+                  ] }),
+                  /* @__PURE__ */ jsxs2("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }, children: [
+                    /* @__PURE__ */ jsx2("span", { style: { color: "#9ca3af" }, children: "TR voice" }),
+                    /* @__PURE__ */ jsx2(
+                      "select",
+                      {
+                        value: settings.tts_voice_tr || "edge:tr-Emel",
+                        onChange: (e) => patchSettings({ tts_voice_tr: e.target.value }),
+                        style: selectStyle,
+                        children: ttsVoices.filter((v) => v.startsWith("edge:tr-")).map((v) => /* @__PURE__ */ jsx2("option", { value: v, children: v }, v))
+                      }
+                    )
+                  ] })
                 ] }),
                 /* @__PURE__ */ jsxs2("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }, children: [
                   /* @__PURE__ */ jsx2("span", { style: { color: "#9ca3af" }, children: "Mode" }),

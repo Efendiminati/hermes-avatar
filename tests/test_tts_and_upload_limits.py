@@ -175,6 +175,63 @@ class TestTtsVoiceAndUploadBounds(unittest.TestCase):
             mock_ensure.assert_not_called()
             mock_open.assert_not_called()
 
+    def _routing_settings(self, **over):
+        base = dict(plugin_api.DEFAULT_SETTINGS)
+        base.update({"tts_voice": "edge:tr-Emel", "tts_auto_language": True,
+                     "tts_voice_en": "edge:EmmaMultilingual", "tts_voice_tr": "edge:tr-Emel"})
+        base.update(over)
+        return base
+
+    def test_detect_text_language_tr_en_and_unknown(self) -> None:
+        d = plugin_api._detect_text_language
+        self.assertEqual(d("Merhaba, bugün nasılsın?"), "tr")
+        self.assertEqual(d("Commit'i push ettim."), "tr")
+        self.assertEqual(d("suan calisiyor olm"), "tr")
+        self.assertEqual(d("The build passed and all tests are green."), "en")
+        self.assertIsNone(d("Deploy done."))
+
+    def test_tts_routes_english_sentence_off_turkish_voice(self) -> None:
+        with (
+            patch.object(plugin_api, "_load_settings", return_value=self._routing_settings()),
+            patch.object(plugin_api, "_synthesize_edge_tts", return_value=b"ID3x") as mock_edge,
+        ):
+            res = self.client.post("/tts/speak", json={"text": "The tests are green and the build is done.", "voice": "edge:tr-Emel"})
+            self.assertEqual(res.status_code, 200, res.text)
+            self.assertEqual(res.json()["voice"], "edge:EmmaMultilingual")
+            self.assertEqual(res.json()["language"], "en")
+            mock_edge.assert_called_once_with("The tests are green and the build is done.", "en-US-EmmaMultilingualNeural")
+
+    def test_tts_keeps_voice_when_auto_language_off_or_unknown(self) -> None:
+        with (
+            patch.object(plugin_api, "_load_settings", return_value=self._routing_settings(tts_auto_language=False)),
+            patch.object(plugin_api, "_synthesize_edge_tts", return_value=b"ID3x") as mock_edge,
+        ):
+            self.client.post("/tts/speak", json={"text": "The build is done.", "voice": "edge:tr-Emel"})
+            mock_edge.assert_called_once_with("The build is done.", "tr-TR-EmelNeural")
+        with (
+            patch.object(plugin_api, "_load_settings", return_value=self._routing_settings()),
+            patch.object(plugin_api, "_synthesize_edge_tts", return_value=b"ID3x") as mock_edge,
+        ):
+            self.client.post("/tts/speak", json={"text": "Deploy done.", "voice": "edge:tr-Emel"})
+            mock_edge.assert_called_once_with("Deploy done.", "tr-TR-EmelNeural")
+
+    def test_tts_ignores_invalid_alt_voice(self) -> None:
+        with (
+            patch.object(plugin_api, "_load_settings", return_value=self._routing_settings(tts_voice_en="edge:evil")),
+            patch.object(plugin_api, "_synthesize_edge_tts", return_value=b"ID3x") as mock_edge,
+        ):
+            self.client.post("/tts/speak", json={"text": "The build is done and it works.", "voice": "edge:tr-Emel"})
+            mock_edge.assert_called_once_with("The build is done and it works.", "tr-TR-EmelNeural")
+
+    def test_settings_round_trip_keeps_auto_language_keys(self) -> None:
+        with patch.object(plugin_api, "SETTINGS_PATH", self.settings_path):
+            self.client.post("/settings", json={"tts_voice_en": "edge:AvaMultilingual"})
+            self.client.post("/settings", json={"tts_auto_language": False})
+            got = self.client.get("/settings").json()
+            got = got.get("settings", got)
+            self.assertEqual(got["tts_voice_en"], "edge:AvaMultilingual")
+            self.assertFalse(got["tts_auto_language"])
+
     def test_tts_rejects_unknown_edge_voice(self) -> None:
         with patch.object(plugin_api, "_synthesize_edge_tts") as mock_edge:
             res = self.client.post("/tts/speak", json={"text": "test", "voice": "edge:evil-voice"})

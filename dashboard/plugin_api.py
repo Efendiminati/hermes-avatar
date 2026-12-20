@@ -138,6 +138,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "default_expression": "neutral",
     "tts_enabled": True,
     "tts_voice": "azelma",
+    "tts_auto_language": True,
+    "tts_voice_en": "edge:EmmaMultilingual",
+    "tts_voice_tr": "edge:tr-Emel",
     "tts_volume": 0.9,
     "tts_speed": 1.0,
     "tts_pitch": 0.0,
@@ -880,6 +883,80 @@ def tts_start() -> dict:
     }
 
 
+# --- Per-sentence language routing (TR <-> EN) -------------------------------
+_TR_STRONG_CHARS = frozenset("ğĞşŞıİ")
+_TR_SOFT_CHARS = frozenset("çÇöÖüÜ")
+_TR_WORDS = frozenset(
+    "ve bir bu şu o da de ki mi mı mu mü ne için ile gibi çok daha en ama fakat "
+    "veya ya yani şimdi sonra önce var yok değil evet hayır ben sen biz siz onlar "
+    "bana sana beni seni bunu şunu onu burada orada nasıl neden niye hangi kadar "
+    "olarak olan oldu olur bile hem hep her hiç tamam iyi kötü güzel suan simdi "
+    "lan la olm amk bi nese iste işte yaptım yaptin tamamdır merhaba selam".split()
+)
+_EN_WORDS = frozenset(
+    "the a an and or but of to in on at for with from by is are was were be been "
+    "being am it its this that these those you your we our they their he she his "
+    "her i my me not no yes do does did have has had will would can could should "
+    "what which who how why when where there here just so if then than all some "
+    "any about into out up down now very really okay hello hi thanks".split()
+)
+_TR_SUFFIX_RE = re.compile(r"(?:iyor|ıyor|uyor|üyor|yorum|yoruz|miş|mış|muş|müş|ları|leri)$")
+_TR_APOSTROPHE_RE = re.compile(
+    r"\w['\u2019](?:[ıiuüae]|[dt][ae]n?|y[ae]|n[ıiuü]n|[ıiuü]n|l[ae]r\w*)\b", re.IGNORECASE
+)
+_WORD_RE = re.compile(r"[a-zA-ZçğıöşüÇĞİÖŞÜ]+")
+
+
+def _detect_text_language(text: str) -> str | None:
+    """Cheap TR/EN guess for one sentence; None when there is no signal."""
+    if any(c in _TR_STRONG_CHARS for c in text):
+        return "tr"
+    tr = 2 * len(_TR_APOSTROPHE_RE.findall(text))
+    en = 0
+    for w in _WORD_RE.findall(text):
+        lw = w.lower()
+        if lw in _TR_WORDS or _TR_SUFFIX_RE.search(lw):
+            tr += 1
+        elif lw in _EN_WORDS:
+            en += 1
+    if any(c in _TR_SOFT_CHARS for c in text):
+        tr += 1
+    if tr > en:
+        return "tr"
+    if en > tr:
+        return "en"
+    return None
+
+
+def _voice_language(voice: str) -> str:
+    return "tr" if voice.startswith("edge:tr-") else "en"
+
+
+def _voice_is_usable(voice: str) -> bool:
+    if voice.startswith("edge:"):
+        short = voice[len("edge:"):]
+        return voice in EDGE_TTS_VOICES or short in EDGE_TTS_VOICES.values()
+    if voice.startswith("custom:"):
+        try:
+            return _safe_child(VOICES_DIR, voice[len("custom:"):]).is_file()
+        except HTTPException:
+            return False
+    return voice in POCKET_TTS_VOICES
+
+
+def _route_voice_for_text(text: str, voice: str, settings: dict[str, Any]) -> tuple[str, str | None]:
+    """Swap to the configured TR/EN voice when the sentence's language differs from the voice's."""
+    if not settings.get("tts_auto_language", True):
+        return voice, None
+    lang = _detect_text_language(text)
+    if lang is None or lang == _voice_language(voice):
+        return voice, lang
+    alt = str(settings.get(f"tts_voice_{lang}") or "").strip()
+    if alt and _voice_is_usable(alt) and _voice_language(alt) == lang:
+        return alt, lang
+    return voice, lang
+
+
 @router.post("/tts/speak")
 def tts_speak(payload: dict[str, Any], request: Request) -> dict:
     text = _clean_tts_text(str(payload.get("text") or ""))
@@ -887,12 +964,18 @@ def tts_speak(payload: dict[str, Any], request: Request) -> dict:
         raise HTTPException(status_code=400, detail="Empty text")
     if len(text) > 1200:
         text = text[:1200]
-    voice = str(payload.get("voice") or _load_settings().get("tts_voice") or "azelma").strip()
+    settings = _load_settings()
+    voice = str(payload.get("voice") or settings.get("tts_voice") or "azelma").strip()
+    if payload.get("auto_language") is False:
+        settings = {**settings, "tts_auto_language": False}
+    voice, lang = _route_voice_for_text(text, voice, settings)
     if voice.startswith("edge:"):
         edge_voice = _resolve_edge_voice(voice)
         mp3_bytes = _synthesize_edge_tts(text, edge_voice)
         return {
             "ok": True,
+            "voice": voice,
+            "language": lang,
             "mime": "audio/mpeg",
             "size_bytes": len(mp3_bytes),
             "audio_b64": base64.b64encode(mp3_bytes).decode("ascii"),
@@ -933,6 +1016,8 @@ def tts_speak(payload: dict[str, Any], request: Request) -> dict:
         raise HTTPException(status_code=502, detail=f"Pocket TTS request failed: {exc}") from exc
     return {
         "ok": True,
+        "voice": voice,
+        "language": lang,
         "mime": "audio/wav",
         "size_bytes": len(wav_bytes),
         "audio_b64": base64.b64encode(wav_bytes).decode("ascii"),
