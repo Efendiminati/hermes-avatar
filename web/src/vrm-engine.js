@@ -579,6 +579,7 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
     'neckX', 'neckY', 'neckZ', 'headX', 'headY', 'headZ',
     'lShZ', 'rShZ', 'lUpX', 'lUpY', 'lUpZ', 'rUpX', 'rUpY', 'rUpZ',
     'lLoX', 'lLoY', 'lLoZ', 'rLoX', 'rLoY', 'rLoZ', 'lHandX', 'lHandZ', 'rHandX', 'rHandZ',
+    'lCurl', 'rCurl', // finger curl 0 = flat .. 1 = fist
   ];
   const IDLE_ACTIONS = ['glance', 'tilt', 'stretch', 'shift', 'hands', 'look_around'];
   const smooth01 = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
@@ -670,6 +671,33 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
     }
   }
 
+  // Finger curl, ported from MoneyPrinterTurbo vrm_avatar scene.js (spec.hands 'relaxed').
+  // Fingers point along +X (left) / -X (right) in the normalized rig, so curling is a roll about
+  // Z. Each finger curls a bit more than the one before it (index -> little) and drifts on its
+  // own, so a hand at rest never sits flat and open.
+  const FINGERS = ['Index', 'Middle', 'Ring', 'Little'];
+  function curlHand(bone, side, curl, t) {
+    const sgn = side === 'left' ? -1 : 1;
+    const c0 = Math.max(0, Math.min(1, curl));
+    FINGERS.forEach((f, k) => {
+      const drift = 0.06 * Math.sin(t * (0.9 + k * 0.23) + k * 1.7 + (side === 'left' ? 0 : 2.4));
+      const c = Math.max(0, Math.min(1, c0 + (k - 1) * 0.08 + drift));
+      const spread = (k - 1.5) * 0.04 * (1 - c);
+      const pr = bone(`${side}${f}Proximal`);
+      const im = bone(`${side}${f}Intermediate`);
+      const di = bone(`${side}${f}Distal`);
+      if (pr) pr.rotation.set(0, spread, sgn * c * (1.15 + k * 0.05));
+      if (im) im.rotation.set(0, 0, sgn * c * 1.35);
+      if (di) di.rotation.set(0, 0, sgn * c * 0.9);
+    });
+    const tm = bone(`${side}ThumbMetacarpal`);
+    const tp = bone(`${side}ThumbProximal`);
+    const td = bone(`${side}ThumbDistal`);
+    if (tm) tm.rotation.set(0, sgn * -0.35 * c0, sgn * 0.2 * c0);
+    if (tp) tp.rotation.set(0, sgn * -0.45 * c0, 0);
+    if (td) td.rotation.set(0, sgn * -0.4 * c0, 0);
+  }
+
   function applyPose(vrm, t) {
     const h = vrm.humanoid;
     if (!h) return;
@@ -688,6 +716,8 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
     // Relaxed base: arms close to the body, elbows softly bent forward
     P.lUpZ = -1.24 * armsOn;
     P.rUpZ = 1.24 * armsOn;
+    P.lCurl = 0.55;
+    P.rCurl = 0.55;
     P.lUpX = 0.04 * ARM_FWD * armsOn;
     P.rUpX = 0.04 * ARM_FWD * armsOn;
     P.lLoY = 0.22 * L_ELBOW * armsOn;
@@ -747,6 +777,8 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
         mix('rLoX', PRONATE, wIdle);
         // Checking her nails: fingers flex up and down
         P.lHandZ += (0.35 + Math.sin(t * 2.6) * 0.15) * wIdle;
+        mix('lCurl', 0.3, wIdle);
+        mix('rCurl', 0.3, wIdle);
         P.rHandZ += (-0.35 - Math.sin(t * 2.6 + 1.2) * 0.15) * wIdle;
         P.headX += 0.3 * wIdle;
         P.neckY += 0.08 * s * wIdle;
@@ -791,6 +823,8 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
         mix('rUpY', 0.6 * R_INWARD, wT);
         mix('rLoY', 2.3 * R_ELBOW, wT);
         mix('rHandZ', -0.5, wT);
+        mix('rCurl', 0.5, wT);
+        mix('lCurl', 0.4, wT);
         // Pondering chin tap in short bursts
         P.rHandZ += Math.sin(t * 7.5) * 0.08 * Math.max(0, Math.sin(t * 0.9)) * wT;
         mix('lUpZ', -1.28, wT);
@@ -824,6 +858,10 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
         const typing = 1 - g * 0.85;
         const tapL = Math.pow(Math.max(0, Math.sin(t * 13)), 3) * Math.max(0, Math.sin(t * 1.7));
         const tapR = Math.pow(Math.max(0, Math.sin(t * 15 + 1)), 3) * Math.max(0, Math.sin(t * 1.7 + 2.2));
+        mix('lCurl', 0.28, wW);
+        mix('rCurl', 0.28, wW);
+        P.lCurl += tapL * 0.12 * typing * wW;
+        P.rCurl += tapR * 0.12 * typing * wW;
         P.lHandZ += (0.08 - tapL * 0.22) * typing * wW;
         P.rHandZ += (-0.08 + tapR * 0.22) * typing * wW;
         P.lUpY += Math.sin(t * 0.9) * 0.05 * typing * wW;
@@ -852,6 +890,8 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
         mix('lUpY', 0.25 * L_INWARD, gl);
         mix('lLoY', 1.15 * L_ELBOW, gl);
         mix('lLoX', -0.5, gl);
+        mix('rCurl', 0.22, gr);
+        mix('lCurl', 0.22, gl);
         P.lHandZ += 0.25 * gl;
       }
     }
@@ -913,6 +953,8 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
       S.rLoY = 0.12 * R_ELBOW * armsOn;
       S.lHandZ = -0.12 * armsOn;
       S.rHandZ = 0.12 * armsOn;
+      S.lCurl = 0.62;
+      S.rCurl = 0.62;
       for (const key of POSE_KEYS) P[key] += (S[key] - P[key]) * sleepWeight;
     }
 
@@ -957,6 +999,8 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
           mix('lUpY', 0.62 * L_INWARD, env);
           mix('lLoY', 2.35 * L_ELBOW, env);
           mix('lHandZ', 0.5, env);
+          mix('rCurl', 0.12, env);
+          mix('lCurl', 0.35, env);
           P.chestX += -0.1 * env;
           P.spineX += -0.05 * env;
           P.headX += -0.2 * env;
@@ -980,6 +1024,8 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
     setRot(bone('rightLowerArm'), P.rLoX, P.rLoY, P.rLoZ, 'YZX');
     setRot(bone('leftHand'), P.lHandX, 0, P.lHandZ);
     setRot(bone('rightHand'), P.rHandX, 0, P.rHandZ);
+    curlHand(bone, 'left', P.lCurl, t);
+    curlHand(bone, 'right', P.rCurl, t);
   }
 
   function updateExpressions(vrm, dt) {

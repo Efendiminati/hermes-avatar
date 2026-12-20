@@ -30902,7 +30902,10 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
     "lHandX",
     "lHandZ",
     "rHandX",
-    "rHandZ"
+    "rHandZ",
+    "lCurl",
+    "rCurl"
+    // finger curl 0 = flat .. 1 = fist
   ], IDLE_ACTIONS = ["glance", "tilt", "stretch", "shift", "hands", "look_around"], smooth01 = (x) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x), envelope = (age, dur, fadeIn, fadeOut) => Math.min(smooth01(age / fadeIn), smooth01((dur - age) / fadeOut)), wob = (t, s) => Math.sin(t * 0.71 + s) * 0.5 + Math.sin(t * 1.33 + s * 2.1) * 0.3 + Math.sin(t * 2.17 + s * 3.7) * 0.2, stateW = { idle: 1, listening: 0, thinking: 0, working: 0, speaking: 0 }, idleAction = null, idleActionW = 0, idleActionTimer = 5 + Math.random() * 5, thinkSide = 1, thinkSideW = 1, thinkSwapTimer = 4, workGlance = null, workGlanceW = 0, workGlanceTimer = 3.5, sleepJerk = 0, sleepJerkPeriod = 10, sleepJerkTimer = 10, gestureEnv = 0, boredW = 0;
   function updateMotion(dt) {
     let k = Math.min(1, dt * 3.2);
@@ -30919,6 +30922,16 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
     }
     thinkSwapTimer -= dt, thinkSwapTimer <= 0 && (thinkSide *= -1, thinkSwapTimer = 4 + Math.random() * 3), thinkSideW += (thinkSide - thinkSideW) * Math.min(1, dt * 1.1), workGlance ? (workGlance.age += dt, workGlanceW = envelope(workGlance.age, workGlance.dur, 0.25, 0.35), workGlance.age >= workGlance.dur && (workGlance = null, workGlanceW = 0)) : stateW.working > 0.5 && (workGlanceTimer -= dt, workGlanceTimer <= 0 && (workGlance = { age: 0, dur: 1.1 + Math.random() * 0.6 }, workGlanceTimer = 3.5 + Math.random() * 4)), sleepJerk = Math.max(0, sleepJerk - dt * 2.2), isSleeping ? (sleepJerkTimer -= dt, sleepJerkTimer <= 0 && (sleepJerk = 1, sleepJerkPeriod = 9 + Math.random() * 7, sleepJerkTimer = sleepJerkPeriod)) : sleepJerkTimer = sleepJerkPeriod;
   }
+  let FINGERS = ["Index", "Middle", "Ring", "Little"];
+  function curlHand(bone, side, curl, t) {
+    let sgn = side === "left" ? -1 : 1, c0 = Math.max(0, Math.min(1, curl));
+    FINGERS.forEach((f, k) => {
+      let drift = 0.06 * Math.sin(t * (0.9 + k * 0.23) + k * 1.7 + (side === "left" ? 0 : 2.4)), c = Math.max(0, Math.min(1, c0 + (k - 1) * 0.08 + drift)), spread = (k - 1.5) * 0.04 * (1 - c), pr = bone(`${side}${f}Proximal`), im = bone(`${side}${f}Intermediate`), di = bone(`${side}${f}Distal`);
+      pr && pr.rotation.set(0, spread, sgn * c * (1.15 + k * 0.05)), im && im.rotation.set(0, 0, sgn * c * 1.35), di && di.rotation.set(0, 0, sgn * c * 0.9);
+    });
+    let tm = bone(`${side}ThumbMetacarpal`), tp = bone(`${side}ThumbProximal`), td = bone(`${side}ThumbDistal`);
+    tm && tm.rotation.set(0, sgn * -0.35 * c0, sgn * 0.2 * c0), tp && tp.rotation.set(0, sgn * -0.45 * c0, 0), td && td.rotation.set(0, sgn * -0.4 * c0, 0);
+  }
   function applyPose(vrm, t) {
     let h = vrm.humanoid;
     if (!h) return;
@@ -30927,13 +30940,13 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
     let mix = (key, target, w) => {
       P[key] += (target - P[key]) * w;
     };
-    P.lUpZ = -1.24 * armsOn, P.rUpZ = 1.24 * armsOn, P.lUpX = 0.04 * ARM_FWD * armsOn, P.rUpX = 0.04 * ARM_FWD * armsOn, P.lLoY = 0.22 * L_ELBOW * armsOn, P.rLoY = 0.22 * R_ELBOW * armsOn, P.chestX += breath * 0.02, P.spineX += breath * 0.01, P.lShZ += breath * 0.014, P.rShZ -= breath * 0.014, P.lUpZ += breath * 0.012 * armsOn, P.rUpZ -= breath * 0.012 * armsOn;
+    P.lUpZ = -1.24 * armsOn, P.rUpZ = 1.24 * armsOn, P.lCurl = 0.55, P.rCurl = 0.55, P.lUpX = 0.04 * ARM_FWD * armsOn, P.rUpX = 0.04 * ARM_FWD * armsOn, P.lLoY = 0.22 * L_ELBOW * armsOn, P.rLoY = 0.22 * R_ELBOW * armsOn, P.chestX += breath * 0.02, P.spineX += breath * 0.01, P.lShZ += breath * 0.014, P.rShZ -= breath * 0.014, P.lUpZ += breath * 0.012 * armsOn, P.rUpZ -= breath * 0.012 * armsOn;
     let shift = wob(t * 0.32, 1) * swayOn;
     P.spineZ += shift * 0.028, P.chestZ -= shift * 0.012, P.neckZ -= shift * 0.016, P.spineY += wob(t * 0.21, 9) * 0.03 * swayOn, P.neckY += wob(t * 0.27, 4) * 0.05 * swayOn, P.headX += wob(t * 0.31, 7) * 0.022 * swayOn, P.lUpX += wob(t * 0.4, 2) * 0.025 * swayOn * armsOn, P.rUpX += wob(t * 0.4, 5) * 0.025 * swayOn * armsOn;
     let wIdle = stateW.idle * idleActionW;
     if (idleAction && wIdle > 1e-3) {
       let a = idleAction, s = a.side;
-      a.name === "glance" ? (P.neckY += 0.4 * s * wIdle, P.headX += -0.04 * wIdle) : a.name === "tilt" ? (P.neckZ += 0.19 * s * wIdle, P.headZ += 0.08 * s * wIdle, P.headX += -0.05 * wIdle) : a.name === "stretch" ? (mix("lUpZ", -0.95, wIdle), mix("rUpZ", 0.95, wIdle), P.lUpX += -0.3 * ARM_FWD * wIdle, P.rUpX += -0.3 * ARM_FWD * wIdle, P.chestX += -0.09 * wIdle, P.spineX += -0.04 * wIdle, P.headX += -0.14 * wIdle, P.lShZ += 0.08 * wIdle, P.rShZ -= 0.08 * wIdle) : a.name === "shift" ? (P.spineZ += 0.07 * s * wIdle, P.chestZ += -0.03 * s * wIdle, P.neckZ += -0.05 * s * wIdle) : a.name === "hands" ? (mix("lUpX", 0.3 * ARM_FWD, wIdle), mix("rUpX", 0.3 * ARM_FWD, wIdle), mix("lUpY", 0.3 * L_INWARD, wIdle), mix("rUpY", 0.3 * R_INWARD, wIdle), mix("lLoY", 1.5 * L_ELBOW, wIdle), mix("rLoY", 1.5 * R_ELBOW, wIdle), mix("lLoX", PRONATE, wIdle), mix("rLoX", PRONATE, wIdle), P.lHandZ += (0.35 + Math.sin(t * 2.6) * 0.15) * wIdle, P.rHandZ += (-0.35 - Math.sin(t * 2.6 + 1.2) * 0.15) * wIdle, P.headX += 0.3 * wIdle, P.neckY += 0.08 * s * wIdle) : a.name === "look_around" && (P.neckY += Math.sin(a.age * 1.9) * 0.36 * s * wIdle, P.headX += (-0.04 + Math.sin(a.age * 1.3) * 0.04) * wIdle);
+      a.name === "glance" ? (P.neckY += 0.4 * s * wIdle, P.headX += -0.04 * wIdle) : a.name === "tilt" ? (P.neckZ += 0.19 * s * wIdle, P.headZ += 0.08 * s * wIdle, P.headX += -0.05 * wIdle) : a.name === "stretch" ? (mix("lUpZ", -0.95, wIdle), mix("rUpZ", 0.95, wIdle), P.lUpX += -0.3 * ARM_FWD * wIdle, P.rUpX += -0.3 * ARM_FWD * wIdle, P.chestX += -0.09 * wIdle, P.spineX += -0.04 * wIdle, P.headX += -0.14 * wIdle, P.lShZ += 0.08 * wIdle, P.rShZ -= 0.08 * wIdle) : a.name === "shift" ? (P.spineZ += 0.07 * s * wIdle, P.chestZ += -0.03 * s * wIdle, P.neckZ += -0.05 * s * wIdle) : a.name === "hands" ? (mix("lUpX", 0.3 * ARM_FWD, wIdle), mix("rUpX", 0.3 * ARM_FWD, wIdle), mix("lUpY", 0.3 * L_INWARD, wIdle), mix("rUpY", 0.3 * R_INWARD, wIdle), mix("lLoY", 1.5 * L_ELBOW, wIdle), mix("rLoY", 1.5 * R_ELBOW, wIdle), mix("lLoX", PRONATE, wIdle), mix("rLoX", PRONATE, wIdle), P.lHandZ += (0.35 + Math.sin(t * 2.6) * 0.15) * wIdle, mix("lCurl", 0.3, wIdle), mix("rCurl", 0.3, wIdle), P.rHandZ += (-0.35 - Math.sin(t * 2.6 + 1.2) * 0.15) * wIdle, P.headX += 0.3 * wIdle, P.neckY += 0.08 * s * wIdle) : a.name === "look_around" && (P.neckY += Math.sin(a.age * 1.9) * 0.36 * s * wIdle, P.headX += (-0.04 + Math.sin(a.age * 1.3) * 0.04) * wIdle);
     }
     let wL = stateW.listening;
     if (wL > 1e-3) {
@@ -30943,7 +30956,7 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
     let wT = stateW.thinking;
     if (wT > 1e-3) {
       let side = thinkSideW;
-      P.neckZ += 0.11 * side * wT, P.neckY += (0.1 * side + Math.sin(t * 0.8) * 0.025) * wT, P.headX += (-0.1 + Math.sin(t * 1.1) * 0.015) * wT, P.spineX += 0.015 * wT, P.spineZ += -0.025 * side * wT, armsOn && (mix("rUpZ", 1.2, wT), mix("rUpX", 0.42 * ARM_FWD, wT), mix("rUpY", 0.6 * R_INWARD, wT), mix("rLoY", 2.3 * R_ELBOW, wT), mix("rHandZ", -0.5, wT), P.rHandZ += Math.sin(t * 7.5) * 0.08 * Math.max(0, Math.sin(t * 0.9)) * wT, mix("lUpZ", -1.28, wT), mix("lUpX", 0.12 * ARM_FWD, wT), mix("lUpY", 0.75 * L_INWARD, wT), mix("lLoY", 1.45 * L_ELBOW, wT));
+      P.neckZ += 0.11 * side * wT, P.neckY += (0.1 * side + Math.sin(t * 0.8) * 0.025) * wT, P.headX += (-0.1 + Math.sin(t * 1.1) * 0.015) * wT, P.spineX += 0.015 * wT, P.spineZ += -0.025 * side * wT, armsOn && (mix("rUpZ", 1.2, wT), mix("rUpX", 0.42 * ARM_FWD, wT), mix("rUpY", 0.6 * R_INWARD, wT), mix("rLoY", 2.3 * R_ELBOW, wT), mix("rHandZ", -0.5, wT), mix("rCurl", 0.5, wT), mix("lCurl", 0.4, wT), P.rHandZ += Math.sin(t * 7.5) * 0.08 * Math.max(0, Math.sin(t * 0.9)) * wT, mix("lUpZ", -1.28, wT), mix("lUpX", 0.12 * ARM_FWD, wT), mix("lUpY", 0.75 * L_INWARD, wT), mix("lLoY", 1.45 * L_ELBOW, wT));
     }
     let wW = stateW.working;
     if (wW > 1e-3) {
@@ -30951,13 +30964,13 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
       if (P.headX += (0.26 - 0.32 * g) * wW, P.neckY += scan * 0.13 * (1 - g) * wW, P.spineX += 0.05 * wW, armsOn) {
         mix("lUpZ", -1.3, wW), mix("rUpZ", 1.3, wW), mix("lUpX", 0.35 * ARM_FWD, wW), mix("rUpX", 0.35 * ARM_FWD, wW), mix("lUpY", 0.35 * L_INWARD, wW), mix("rUpY", 0.35 * R_INWARD, wW), mix("lLoY", 1.35 * L_ELBOW, wW), mix("rLoY", 1.35 * R_ELBOW, wW), mix("lLoX", PRONATE, wW), mix("rLoX", PRONATE, wW);
         let typing = 1 - g * 0.85, tapL = Math.pow(Math.max(0, Math.sin(t * 13)), 3) * Math.max(0, Math.sin(t * 1.7)), tapR = Math.pow(Math.max(0, Math.sin(t * 15 + 1)), 3) * Math.max(0, Math.sin(t * 1.7 + 2.2));
-        P.lHandZ += (0.08 - tapL * 0.22) * typing * wW, P.rHandZ += (-0.08 + tapR * 0.22) * typing * wW, P.lUpY += Math.sin(t * 0.9) * 0.05 * typing * wW, P.rUpY += Math.sin(t * 0.9 + 1.5) * 0.05 * typing * wW;
+        mix("lCurl", 0.28, wW), mix("rCurl", 0.28, wW), P.lCurl += tapL * 0.12 * typing * wW, P.rCurl += tapR * 0.12 * typing * wW, P.lHandZ += (0.08 - tapL * 0.22) * typing * wW, P.rHandZ += (-0.08 + tapR * 0.22) * typing * wW, P.lUpY += Math.sin(t * 0.9) * 0.05 * typing * wW, P.rUpY += Math.sin(t * 0.9 + 1.5) * 0.05 * typing * wW;
       }
     }
     let wS = stateW.speaking;
     if (wS > 1e-3 && (P.headX += (-mouthWeight * 0.09 + Math.sin(t * 3.8) * 0.018) * wS, P.neckY += wob(t * 0.9, 3) * 0.08 * wS, P.neckZ += wob(t * 0.7, 6) * 0.05 * wS, P.spineX += -mouthWeight * 0.02 * wS, armsOn)) {
       let gr = smooth01(wob(t * 0.6, 11) * 1.8 + 0.15) * wS, gl = smooth01(wob(t * 0.6, 17) * 1.8 - 0.35) * wS;
-      mix("rUpX", 0.4 * ARM_FWD, gr), mix("rUpY", 0.25 * R_INWARD, gr), mix("rLoY", 1.25 * R_ELBOW, gr), mix("rLoX", -0.5, gr), mix("rUpZ", 1.12, gr), P.rHandZ += -0.25 * gr, mix("lUpX", 0.35 * ARM_FWD, gl), mix("lUpY", 0.25 * L_INWARD, gl), mix("lLoY", 1.15 * L_ELBOW, gl), mix("lLoX", -0.5, gl), P.lHandZ += 0.25 * gl;
+      mix("rUpX", 0.4 * ARM_FWD, gr), mix("rUpY", 0.25 * R_INWARD, gr), mix("rLoY", 1.25 * R_ELBOW, gr), mix("rLoX", -0.5, gr), mix("rUpZ", 1.12, gr), P.rHandZ += -0.25 * gr, mix("lUpX", 0.35 * ARM_FWD, gl), mix("lUpY", 0.25 * L_INWARD, gl), mix("lLoY", 1.15 * L_ELBOW, gl), mix("lLoX", -0.5, gl), mix("rCurl", 0.22, gr), mix("lCurl", 0.22, gl), P.lHandZ += 0.25 * gl;
     }
     if (!!(reactionExpr && performance.now() < reactionUntil)) {
       let k = Math.max(0.25, Math.min(1, reactionIntensity));
@@ -30966,7 +30979,7 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
     if (awake > 0.05 && (P.neckY += gazeX * 0.22 * awake, P.headX += -gazeY * 0.14 * awake), sleepWeight > 1e-3) {
       let sb = Math.sin(t * 1.15), sink = 1 - sleepJerkTimer / Math.max(1, sleepJerkPeriod), S = {};
       for (let key of POSE_KEYS) S[key] = 0;
-      S.headX = 0.26 + sink * 0.12 - sleepJerk * 0.22 + Math.sin(t * 1.15 - 0.55) * 0.03, S.headZ = 0.04, S.neckZ = 0.14 + Math.sin(t * 0.57) * 0.02, S.neckY = 0.04, S.spineX = 0.06 + sb * 0.018, S.spineZ = Math.sin(t * 0.3) * 0.03, S.chestX = sb * 0.034, S.lShZ = -0.05 + sb * 0.022, S.rShZ = 0.05 - sb * 0.022, S.lUpZ = -1.36 * armsOn, S.rUpZ = 1.36 * armsOn, S.lLoY = 0.12 * L_ELBOW * armsOn, S.rLoY = 0.12 * R_ELBOW * armsOn, S.lHandZ = -0.12 * armsOn, S.rHandZ = 0.12 * armsOn;
+      S.headX = 0.26 + sink * 0.12 - sleepJerk * 0.22 + Math.sin(t * 1.15 - 0.55) * 0.03, S.headZ = 0.04, S.neckZ = 0.14 + Math.sin(t * 0.57) * 0.02, S.neckY = 0.04, S.spineX = 0.06 + sb * 0.018, S.spineZ = Math.sin(t * 0.3) * 0.03, S.chestX = sb * 0.034, S.lShZ = -0.05 + sb * 0.022, S.rShZ = 0.05 - sb * 0.022, S.lUpZ = -1.36 * armsOn, S.rUpZ = 1.36 * armsOn, S.lLoY = 0.12 * L_ELBOW * armsOn, S.rLoY = 0.12 * R_ELBOW * armsOn, S.lHandZ = -0.12 * armsOn, S.rHandZ = 0.12 * armsOn, S.lCurl = 0.62, S.rCurl = 0.62;
       for (let key of POSE_KEYS) P[key] += (S[key] - P[key]) * sleepWeight;
     }
     if (gestureEnv = 0, activeGesture) {
@@ -30977,13 +30990,13 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
         let p = gElapsed / activeGesture.durationMs, env = p < 0.15 ? p / 0.15 : p > 0.82 ? (1 - p) / 0.18 : 1;
         gestureEnv = env;
         let g = activeGesture.name;
-        g === "wave" ? (mix("rUpZ", -0.75, env), mix("rUpX", -0.35, env), P.rLoZ = Math.sin(p * Math.PI * 6) * 0.42 * env, P.neckZ += -0.09 * env) : g === "nod" ? P.headX += Math.sin(p * Math.PI * 4) * 0.22 * env : g === "shake" ? P.neckY += Math.sin(p * Math.PI * 6) * 0.28 * env : g === "bow" ? (P.spineX += 0.34 * env, P.headX += 0.22 * env) : g === "cheer" ? (mix("lUpZ", 0.9, env), mix("rUpZ", -0.9, env), P.lLoZ = Math.sin(p * Math.PI * 6) * 0.25 * env, P.rLoZ = -Math.sin(p * Math.PI * 6) * 0.25 * env, P.spineX += -0.05 * env, P.headX += -0.08 * env) : g === "wake" && (mix("rUpZ", -1.05, env), mix("rUpX", 0.15 * ARM_FWD, env), mix("rLoY", 0.45 * R_ELBOW, env), mix("lUpZ", -1.2, env), mix("lUpX", 0.42 * ARM_FWD, env), mix("lUpY", 0.62 * L_INWARD, env), mix("lLoY", 2.35 * L_ELBOW, env), mix("lHandZ", 0.5, env), P.chestX += -0.1 * env, P.spineX += -0.05 * env, P.headX += -0.2 * env, P.neckZ += Math.sin(p * Math.PI * 2) * 0.06 * env);
+        g === "wave" ? (mix("rUpZ", -0.75, env), mix("rUpX", -0.35, env), P.rLoZ = Math.sin(p * Math.PI * 6) * 0.42 * env, P.neckZ += -0.09 * env) : g === "nod" ? P.headX += Math.sin(p * Math.PI * 4) * 0.22 * env : g === "shake" ? P.neckY += Math.sin(p * Math.PI * 6) * 0.28 * env : g === "bow" ? (P.spineX += 0.34 * env, P.headX += 0.22 * env) : g === "cheer" ? (mix("lUpZ", 0.9, env), mix("rUpZ", -0.9, env), P.lLoZ = Math.sin(p * Math.PI * 6) * 0.25 * env, P.rLoZ = -Math.sin(p * Math.PI * 6) * 0.25 * env, P.spineX += -0.05 * env, P.headX += -0.08 * env) : g === "wake" && (mix("rUpZ", -1.05, env), mix("rUpX", 0.15 * ARM_FWD, env), mix("rLoY", 0.45 * R_ELBOW, env), mix("lUpZ", -1.2, env), mix("lUpX", 0.42 * ARM_FWD, env), mix("lUpY", 0.62 * L_INWARD, env), mix("lLoY", 2.35 * L_ELBOW, env), mix("lHandZ", 0.5, env), mix("rCurl", 0.12, env), mix("lCurl", 0.35, env), P.chestX += -0.1 * env, P.spineX += -0.05 * env, P.headX += -0.2 * env, P.neckZ += Math.sin(p * Math.PI * 2) * 0.06 * env);
       }
     }
     let setRot = (node, x, y, z, order = "XYZ") => {
       node && node.rotation.set(x, y, z, order);
     };
-    setRot(bone("spine"), P.spineX, P.spineY, P.spineZ), setRot(bone("chest"), P.chestX, P.chestY, P.chestZ), setRot(bone("neck"), P.neckX, P.neckY, P.neckZ), setRot(bone("head"), P.headX, P.headY, P.headZ), setRot(bone("leftShoulder"), 0, 0, P.lShZ), setRot(bone("rightShoulder"), 0, 0, P.rShZ), setRot(bone("leftUpperArm"), P.lUpX, P.lUpY, P.lUpZ), setRot(bone("rightUpperArm"), P.rUpX, P.rUpY, P.rUpZ), setRot(bone("leftLowerArm"), P.lLoX, P.lLoY, P.lLoZ, "YZX"), setRot(bone("rightLowerArm"), P.rLoX, P.rLoY, P.rLoZ, "YZX"), setRot(bone("leftHand"), P.lHandX, 0, P.lHandZ), setRot(bone("rightHand"), P.rHandX, 0, P.rHandZ);
+    setRot(bone("spine"), P.spineX, P.spineY, P.spineZ), setRot(bone("chest"), P.chestX, P.chestY, P.chestZ), setRot(bone("neck"), P.neckX, P.neckY, P.neckZ), setRot(bone("head"), P.headX, P.headY, P.headZ), setRot(bone("leftShoulder"), 0, 0, P.lShZ), setRot(bone("rightShoulder"), 0, 0, P.rShZ), setRot(bone("leftUpperArm"), P.lUpX, P.lUpY, P.lUpZ), setRot(bone("rightUpperArm"), P.rUpX, P.rUpY, P.rUpZ), setRot(bone("leftLowerArm"), P.lLoX, P.lLoY, P.lLoZ, "YZX"), setRot(bone("rightLowerArm"), P.rLoX, P.rLoY, P.rLoZ, "YZX"), setRot(bone("leftHand"), P.lHandX, 0, P.lHandZ), setRot(bone("rightHand"), P.rHandX, 0, P.rHandZ), curlHand(bone, "left", P.lCurl, t), curlHand(bone, "right", P.rCurl, t);
   }
   function updateExpressions(vrm, dt) {
     let em = vrm.expressionManager;
