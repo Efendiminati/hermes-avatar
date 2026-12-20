@@ -6,8 +6,10 @@ Loaded via importlib.util.spec_from_file_location (no package relative imports).
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import http.client
+import io
 import ipaddress
 import json
 import mimetypes
@@ -22,6 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +100,14 @@ ANIMAMA_FEMALE_VOICES: dict[str, str] = {
     "orla": "https://downloads.animama.ai/models/pocket-tts-voices/ad0d7aabb9ae1a5a07b1cc8aae7367a75a87b4aa487f6fbed5543e92da459c76/orla.safetensors",
     "siobhan": "https://downloads.animama.ai/models/pocket-tts-voices/f25466ac5591049147913c5146a97a29d76055e9cfb238a0993df535540d8254/siobhan.safetensors",
     "sophie": "https://downloads.animama.ai/models/pocket-tts-voices/0ff96b6617a1cdb13c9563c1641c660c46bb271b89a85dd79603ae8a3e6289a2/sophie.safetensors",
+}
+EDGE_TTS_VOICES: dict[str, str] = {
+    "edge:tr-Emel": "tr-TR-EmelNeural",
+    "edge:tr-Ahmet": "tr-TR-AhmetNeural",
+    "edge:AvaMultilingual": "en-US-AvaMultilingualNeural",
+    "edge:EmmaMultilingual": "en-US-EmmaMultilingualNeural",
+    "edge:AndrewMultilingual": "en-US-AndrewMultilingualNeural",
+    "edge:BrianMultilingual": "en-US-BrianMultilingualNeural",
 }
 POCKET_TTS_VOICES = [
     "azelma", "fantine", "eve", "anna", "jane", "mary", "vera", "eponine",
@@ -197,6 +208,61 @@ def _load_settings() -> dict[str, Any]:
     return merged
 
 
+def _hermes_config_path() -> Path | None:
+    try:
+        from hermes_constants import get_hermes_home
+
+        return Path(get_hermes_home()) / "config.yaml"
+    except Exception:
+        return None
+
+
+def _sync_hermes_tts_voice(voice: str, config_path: Path | None = None) -> bool:
+    """Keep Hermes Talk-to-Hermes Edge TTS voice aligned with Avatar's selected Edge voice."""
+    if not voice.startswith("edge:"):
+        return False
+    edge_voice = EDGE_TTS_VOICES.get(voice)
+    if not edge_voice:
+        short = voice[len("edge:"):]
+        if short in EDGE_TTS_VOICES.values():
+            edge_voice = short
+        else:
+            return False
+    cfg_path = config_path if config_path is not None else _hermes_config_path()
+    if cfg_path is None or not cfg_path.is_file():
+        return False
+    try:
+        import yaml
+
+        raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        if not isinstance(raw, dict):
+            return False
+        tts_cfg = raw.get("tts")
+        if isinstance(tts_cfg, dict):
+            provider = str(tts_cfg.get("provider") or "edge").strip().lower()
+            if provider and provider != "edge":
+                # Respect explicit non-Edge provider (e.g. ElevenLabs / OpenAI)
+                return False
+        else:
+            tts_cfg = {}
+            raw["tts"] = tts_cfg
+        tts_cfg["provider"] = "edge"
+        edge_cfg = tts_cfg.get("edge")
+        if not isinstance(edge_cfg, dict):
+            edge_cfg = {}
+            tts_cfg["edge"] = edge_cfg
+        if edge_cfg.get("voice") == edge_voice:
+            return False
+        edge_cfg["voice"] = edge_voice
+        cfg_path.write_text(
+            yaml.safe_dump(raw, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
+        return True
+    except Exception:
+        return False
+
+
 def _save_settings(patch_data: dict[str, Any]) -> dict[str, Any]:
     current = _load_settings()
     for key, default_val in DEFAULT_SETTINGS.items():
@@ -229,6 +295,8 @@ def _save_settings(patch_data: dict[str, Any]) -> dict[str, Any]:
     current["tts_pitch"] = max(-6.0, min(6.0, current["tts_pitch"]))
     SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
     SETTINGS_PATH.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+    if "tts_voice" in patch_data:
+        _sync_hermes_tts_voice(current["tts_voice"])
     return current
 
 
@@ -549,6 +617,25 @@ def list_custom_voices() -> dict:
     return {"voices": items}
 
 
+def _trim_wav_bytes(data: bytes, max_s: float = 10.0, max_bytes: int = 1_800_000) -> bytes:
+    # pocket-tts rejects multipart voice_wav bodies over ~2 MiB with 400 Request payload is too large
+    try:
+        with wave.open(io.BytesIO(data), "rb") as w:
+            frame_bytes = max(1, w.getnchannels() * w.getsampwidth())
+            max_frames = min(int(w.getframerate() * max_s), max_bytes // frame_bytes)
+            if max_frames <= 0 or w.getnframes() <= max_frames:
+                return data
+            params = w.getparams()
+            frames = w.readframes(max_frames)
+    except Exception:
+        return data
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setparams(params)
+        w.writeframes(frames)
+    return out.getvalue()
+
+
 @router.post("/voices/upload")
 async def upload_custom_voice(file: UploadFile = File(...)) -> dict:
     fname = file.filename or ""
@@ -557,6 +644,8 @@ async def upload_custom_voice(file: UploadFile = File(...)) -> dict:
         raise HTTPException(status_code=400, detail="Only .safetensors or .wav voice files are supported")
     safe_name = _sanitize_ext_filename(fname, (".safetensors", ".wav"), "voice")
     data = await _read_upload_bounded(file, MAX_VOICE_BYTES, "Voice file")
+    if ext == ".wav":
+        data = _trim_wav_bytes(data)
     VOICES_DIR.mkdir(parents=True, exist_ok=True)
     dest = (VOICES_DIR / safe_name).resolve()
     dest.write_bytes(data)
@@ -655,7 +744,8 @@ def _ensure_pocket_tts(wait_s: float = 0.0) -> bool:
         if _tts_proc is None or _tts_proc.poll() is not None:
             settings = _load_settings()
             voice = str(settings.get("tts_voice") or "azelma")
-            boot_voice = "azelma" if voice in ANIMAMA_FEMALE_VOICES else voice
+            # --default-voice only accepts built-in catalog names, never Animama URLs or custom:*
+            boot_voice = voice if (voice in POCKET_TTS_VOICES and voice not in ANIMAMA_FEMALE_VOICES) else "azelma"
             cmd = [
                 str(bin_path),
                 "serve",
@@ -712,18 +802,67 @@ def _encode_multipart(
     return b"".join(parts), f"multipart/form-data; boundary={boundary}"
 
 
+def _edge_tts_available() -> bool:
+    try:
+        import edge_tts  # noqa: F401
+
+        return True
+    except ImportError:
+        return False
+
+
+def _resolve_edge_voice(voice: str) -> str:
+    if voice in EDGE_TTS_VOICES:
+        return EDGE_TTS_VOICES[voice]
+    short = voice[len("edge:"):]
+    if short in EDGE_TTS_VOICES.values():
+        return short
+    raise HTTPException(status_code=400, detail=f"Unknown Edge voice: {voice}")
+
+
+def _synthesize_edge_tts(text: str, edge_voice: str) -> bytes:
+    try:
+        import edge_tts
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="edge-tts package is not installed in the Hermes Python environment",
+        ) from exc
+
+    async def _collect() -> bytes:
+        comm = edge_tts.Communicate(text=text, voice=edge_voice)
+        buf = bytearray()
+        async for chunk in comm.stream():
+            if chunk.get("type") == "audio" and chunk.get("data"):
+                buf.extend(chunk["data"])
+        return bytes(buf)
+
+    try:
+        audio_bytes = asyncio.run(_collect())
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Edge TTS failed: {exc}") from exc
+    if not audio_bytes:
+        raise HTTPException(status_code=502, detail="Edge TTS returned empty audio")
+    return audio_bytes
+
+
 @router.get("/tts/status")
 def tts_status() -> dict:
     bin_path = _find_pocket_tts_bin()
-    ready = _pocket_tts_healthy(0.8)
+    pocket_ready = _pocket_tts_healthy(0.8)
+    edge_ready = _edge_tts_available()
     custom_files = _list_custom_voice_files()
     custom_ids = [f"custom:{p.name}" for p in custom_files]
+    edge_ids = list(EDGE_TTS_VOICES.keys()) if edge_ready else []
     return {
-        "ready": ready,
+        "ready": pocket_ready or edge_ready,
+        "pocket_ready": pocket_ready,
+        "edge_ready": edge_ready,
         "binary_found": bin_path is not None,
         "language": POCKET_TTS_LANGUAGE,
         "url": POCKET_TTS_URL,
-        "voices": [*custom_ids, *POCKET_TTS_VOICES],
+        "voices": [*edge_ids, *custom_ids, *POCKET_TTS_VOICES],
+        "edge_voices": edge_ids,
         "custom_voices": [
             {"id": f"custom:{p.name}", "name": p.name, "kind": p.suffix.lower().lstrip("."), "size_bytes": p.stat().st_size}
             for p in custom_files
@@ -749,13 +888,22 @@ def tts_speak(payload: dict[str, Any], request: Request) -> dict:
     if len(text) > 1200:
         text = text[:1200]
     voice = str(payload.get("voice") or _load_settings().get("tts_voice") or "azelma").strip()
+    if voice.startswith("edge:"):
+        edge_voice = _resolve_edge_voice(voice)
+        mp3_bytes = _synthesize_edge_tts(text, edge_voice)
+        return {
+            "ok": True,
+            "mime": "audio/mpeg",
+            "size_bytes": len(mp3_bytes),
+            "audio_b64": base64.b64encode(mp3_bytes).decode("ascii"),
+        }
     fields: dict[str, str] = {"text": text}
     files: dict[str, tuple[str, bytes, str]] = {}
     if voice.startswith("custom:"):
         fname = voice[len("custom:"):]
         path = _safe_child(VOICES_DIR, fname)
         if path.suffix.lower() == ".wav":
-            files["voice_wav"] = (path.name, path.read_bytes(), "audio/wav")
+            files["voice_wav"] = (path.name, _trim_wav_bytes(path.read_bytes()), "audio/wav")
         else:
             port = request.url.port
             loopback_base = f"http://127.0.0.1:{port}" if port else "http://127.0.0.1"
@@ -881,6 +1029,7 @@ _SUMMARIZE_SYS = (
     "You convert an AI assistant reply into natural speech for a 3D avatar and classify its tone. "
     "Respond with JSON only: {\"speech\": \"...\", \"emotion\": \"neutral|happy|relaxed|surprised|sad|angry\", \"intensity\": 0.3..1.0}. "
     "Rules for speech: 1 to 2 short, natural conversational sentences in first person as the assistant. "
+    "Always write speech in the exact same language as the input reply (Turkish stays Turkish, English stays English). "
     "Summarize the main answer or outcome clearly. NEVER read file paths, code, flags, URLs, markdown, arrows, or long bullet lists. "
     "Keep it under 35 words."
 )

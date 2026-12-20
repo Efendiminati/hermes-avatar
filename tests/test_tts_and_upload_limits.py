@@ -122,6 +122,113 @@ class TestTtsVoiceAndUploadBounds(unittest.TestCase):
             self.assertEqual(got["tts_pitch"], -2.5)
             self.assertEqual(got["overlay_x"], 42.0)
 
+    def test_trim_wav_caps_long_sample_under_payload_limit(self) -> None:
+        import wave
 
-if __name__ == "__main__":
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(2)
+            w.setsampwidth(2)
+            w.setframerate(48000)
+            w.writeframes(b"\x00\x00" * 2 * 48000 * 20)  # 20s stereo 48kHz (~3.84 MB)
+        raw = buf.getvalue()
+        trimmed = plugin_api._trim_wav_bytes(raw)
+        self.assertLess(len(trimmed), 1_900_000)
+        with wave.open(io.BytesIO(trimmed), "rb") as w:
+            self.assertLessEqual(w.getnframes() / w.getframerate(), 10.0)
+
+    def test_ensure_pocket_tts_falls_back_to_catalog_boot_voice_for_custom(self) -> None:
+        spawned: list[list[str]] = []
+
+        class _FakeProc:
+            def poll(self):
+                return None
+
+        def fake_popen(cmd, **kwargs):
+            spawned.append(cmd)
+            return _FakeProc()
+
+        with (
+            patch.object(plugin_api, "_pocket_tts_healthy", return_value=False),
+            patch.object(plugin_api, "_find_pocket_tts_bin", return_value=Path("pocket-tts.exe")),
+            patch.object(plugin_api, "_load_settings", return_value={"tts_voice": "custom:teto.wav"}),
+            patch.object(plugin_api, "_tts_proc", None),
+            patch("subprocess.Popen", side_effect=fake_popen),
+        ):
+            plugin_api._ensure_pocket_tts(wait_s=0.0)
+        self.assertEqual(len(spawned), 1)
+        idx = spawned[0].index("--default-voice")
+        self.assertEqual(spawned[0][idx + 1], "azelma")
+
+    def test_tts_edge_voice_synthesizes_without_pocket_tts(self) -> None:
+        with (
+            patch.object(plugin_api, "_ensure_pocket_tts") as mock_ensure,
+            patch("urllib.request.urlopen") as mock_open,
+            patch.object(plugin_api, "_synthesize_edge_tts", return_value=b"ID3fakemp3") as mock_edge,
+        ):
+            res = self.client.post("/tts/speak", json={"text": "Merhaba dünya", "voice": "edge:tr-Emel"})
+            self.assertEqual(res.status_code, 200, res.text)
+            body = res.json()
+            self.assertEqual(body["mime"], "audio/mpeg")
+            self.assertEqual(body["size_bytes"], len(b"ID3fakemp3"))
+            mock_edge.assert_called_once_with("Merhaba dünya", "tr-TR-EmelNeural")
+            mock_ensure.assert_not_called()
+            mock_open.assert_not_called()
+
+    def test_tts_rejects_unknown_edge_voice(self) -> None:
+        with patch.object(plugin_api, "_synthesize_edge_tts") as mock_edge:
+            res = self.client.post("/tts/speak", json={"text": "test", "voice": "edge:evil-voice"})
+            self.assertEqual(res.status_code, 400)
+            mock_edge.assert_not_called()
+
+    def test_tts_status_reports_edge_ready_when_pocket_offline(self) -> None:
+        with (
+            patch.object(plugin_api, "_pocket_tts_healthy", return_value=False),
+            patch.object(plugin_api, "_edge_tts_available", return_value=True),
+        ):
+            res = self.client.get("/tts/status")
+            self.assertEqual(res.status_code, 200)
+            data = res.json()
+            self.assertTrue(data["ready"])
+            self.assertFalse(data["pocket_ready"])
+            self.assertTrue(data["edge_ready"])
+            self.assertIn("edge:tr-Emel", data["voices"])
+            self.assertIn("edge:AvaMultilingual", data["voices"])
+
+    def test_ensure_pocket_tts_falls_back_to_azelma_for_edge_voice(self) -> None:
+        spawned: list[list[str]] = []
+
+        class _FakeProc:
+            def poll(self):
+                return None
+
+        def fake_popen(cmd, **kwargs):
+            spawned.append(cmd)
+            return _FakeProc()
+
+        with (
+            patch.object(plugin_api, "_pocket_tts_healthy", return_value=False),
+            patch.object(plugin_api, "_find_pocket_tts_bin", return_value=Path("pocket-tts.exe")),
+            patch.object(plugin_api, "_load_settings", return_value={"tts_voice": "edge:tr-Emel"}),
+            patch.object(plugin_api, "_tts_proc", None),
+            patch("subprocess.Popen", side_effect=fake_popen),
+        ):
+            plugin_api._ensure_pocket_tts(wait_s=0.0)
+        self.assertEqual(len(spawned), 1)
+        idx = spawned[0].index("--default-voice")
+        self.assertEqual(spawned[0][idx + 1], "azelma")
+
+    def test_sync_hermes_tts_voice_updates_edge_and_respects_other_providers(self) -> None:
+        cfg = Path(self.tmp.name) / "config.yaml"
+        cfg.write_text("voice:\n  voice_chat_mode: chained\n", encoding="utf-8")
+        self.assertTrue(plugin_api._sync_hermes_tts_voice("edge:tr-Emel", config_path=cfg))
+        text = cfg.read_text(encoding="utf-8")
+        self.assertIn("provider: edge", text)
+        self.assertIn("voice: tr-TR-EmelNeural", text)
+        self.assertFalse(plugin_api._sync_hermes_tts_voice("edge:tr-Emel", config_path=cfg))
+        cfg.write_text("tts:\n  provider: elevenlabs\n", encoding="utf-8")
+        self.assertFalse(plugin_api._sync_hermes_tts_voice("edge:AvaMultilingual", config_path=cfg))
+
+
+if __name__ == "__main__": 
     unittest.main()

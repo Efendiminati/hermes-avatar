@@ -30656,7 +30656,7 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
   rimLight.position.set(-1.6, 1.8, -1.8), scene.add(rimLight);
   let loader = new GLTFLoader();
   loader.register((parser) => new VRMLoaderPlugin(parser));
-  let currentVrm = null, currentModelLabel = "", trackedMaterials = /* @__PURE__ */ new Map(), trackedMeshes = /* @__PURE__ */ new Map(), baseFrameTarget = new Vector3(0, 1.35, 0), manualExpr = "neutral", reactionExpr = null, reactionIntensity = 0.9, reactionUntil = 0, agentState = "idle", speakPulse = 0, lipAa = 0, lipIh = 0, lipOu = 0, lipTarget = { aa: 0, ih: 0, ou: 0, active: !1 }, mouthFallback = !0, exprWeights = {
+  let currentVrm = null, currentModelLabel = "", trackedMaterials = /* @__PURE__ */ new Map(), trackedMeshes = /* @__PURE__ */ new Map(), baseFrameTarget = new Vector3(0, 1.35, 0), manualExpr = "neutral", reactionExpr = null, reactionIntensity = 0.9, reactionUntil = 0, agentState = "idle", listeningLevel = 0, speakPulse = 0, lipAa = 0, lipIh = 0, lipOu = 0, lipTarget = { aa: 0, ih: 0, ou: 0, active: !1 }, mouthFallback = !0, exprWeights = {
     happy: 0,
     relaxed: 0,
     surprised: 0,
@@ -30875,6 +30875,9 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
     if (sleepWeight > 1e-3 && (headX += (0.24 + Math.sin(t * 1.15 - 0.55) * 0.032) * sleepWeight, neckZ += (0.14 + Math.sin(t * 0.57) * 0.018) * sleepWeight, spineX += 0.055 * sleepWeight), !!(reactionExpr && performance.now() < reactionUntil)) {
       let k = Math.max(0.25, Math.min(1, reactionIntensity));
       reactionExpr === "sad" ? (headX += 0.13 * k, neckZ += 0.05 * k, spineX += 0.04 * k) : reactionExpr === "happy" ? (headX += (-0.045 + Math.sin(t * 3.6) * 0.018) * k, neckZ += -0.055 * k, spineX += -0.02 * k) : reactionExpr === "relaxed" ? (headX += 0.02 * k, neckZ += 0.045 * k) : reactionExpr === "surprised" ? (headX += -0.08 * k, spineX += -0.04 * k) : reactionExpr === "angry" && (headX += 0.06 * k, neckZ += -0.03 * k, spineX += 0.05 * k);
+    } else if (agentState === "listening") {
+      let pulse = Math.min(1, Math.max(0, listeningLevel));
+      neckZ += -0.068 - pulse * 0.035, neckY += Math.sin(t * 1.15) * 0.025, headX += -0.022 + Math.sin(t * 2.5) * (0.012 + pulse * 0.026), spineX += -0.018 - pulse * 0.014;
     } else agentState === "thinking" ? (neckZ += 0.085, neckY += 0.05 + Math.sin(t * 1.1) * 0.03, headX += -0.055 + Math.sin(t * 1.3) * 0.015) : agentState === "working" ? (spineX += 0.045, neckY += Math.sin(t * 2.2) * 0.065, headX += 0.045 + Math.sin(t * 3.1) * 0.02) : agentState === "speaking" && (neckY += Math.sin(t * 1.9) * 0.055, neckZ += Math.sin(t * 1.4) * 0.035, headX += Math.sin(t * 3.8) * 0.028);
     settings.look_at_cursor && awakeFactor > 0.05 && (neckY += gazeX * 0.22 * awakeFactor, headX += -gazeY * 0.14 * awakeFactor);
     let lUpperZ = settings.relaxed_arms ? -1.18 + breath * 0.015 : 0, lUpperX = settings.relaxed_arms ? 0.06 : 0, rUpperZ = settings.relaxed_arms ? 1.18 - breath * 0.015 : 0, rUpperX = settings.relaxed_arms ? 0.06 : 0, lLowerY = settings.relaxed_arms ? 0.18 : 0, rLowerY = settings.relaxed_arms ? -0.18 : 0, rLowerZ = 0, lLowerZ = 0;
@@ -30893,7 +30896,7 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
     let em = vrm.expressionManager;
     if (!em) return;
     let activeExpr = manualExpr, activeGoal = 0.85;
-    reactionExpr && performance.now() < reactionUntil ? (activeExpr = reactionExpr, activeGoal = reactionIntensity) : (reactionExpr = null, manualExpr === "neutral" && (agentState === "working" ? (activeExpr = "surprised", activeGoal = 0.16) : agentState === "thinking" ? (activeExpr = "relaxed", activeGoal = 0.25) : sleepWeight > 0.15 && (activeExpr = "relaxed", activeGoal = 0.28 * sleepWeight)));
+    reactionExpr && performance.now() < reactionUntil ? (activeExpr = reactionExpr, activeGoal = reactionIntensity) : (reactionExpr = null, manualExpr === "neutral" && (agentState === "listening" ? (activeExpr = "happy", activeGoal = 0.14 + Math.min(1, Math.max(0, listeningLevel)) * 0.14) : agentState === "working" ? (activeExpr = "surprised", activeGoal = 0.16) : agentState === "thinking" ? (activeExpr = "relaxed", activeGoal = 0.25) : sleepWeight > 0.15 && (activeExpr = "relaxed", activeGoal = 0.28 * sleepWeight)));
     let speed = Math.min(1, dt * 8);
     for (let name of Object.keys(exprWeights)) {
       let goal = activeExpr === name ? activeGoal : 0;
@@ -30989,6 +30992,9 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
       let prev = agentState;
       agentState = nextState || "idle", agentState !== "idle" ? wakeUp() : prev !== "idle" && (idleElapsed = 0), agentState === "speaking" && (speakPulse = 1);
     },
+    setListeningLevel(level) {
+      listeningLevel = Math.max(0, Math.min(1, Number(level) || 0));
+    },
     setAudioState({ muted, volume } = {}) {
       muted !== void 0 && (audioMuted = !!muted, audioMuted && snoreSynth.stop()), volume !== void 0 && (audioVolume = Math.max(0, Math.min(1, Number(volume) || 0.9)));
     },
@@ -31046,6 +31052,21 @@ function base64ToArrayBuffer(b64) {
     bytes[i] = bin.charCodeAt(i);
   return bytes.buffer;
 }
+function audioBufferToWav(buffer) {
+  let numChannels = Math.min(2, buffer.numberOfChannels || 1), sampleRate = buffer.sampleRate, length = buffer.length, blockAlign = numChannels * 2, dataSize = length * blockAlign, out = new ArrayBuffer(44 + dataSize), dv = new DataView(out), writeStr = (off2, s) => {
+    for (let i = 0; i < s.length; i += 1) dv.setUint8(off2 + i, s.charCodeAt(i));
+  };
+  writeStr(0, "RIFF"), dv.setUint32(4, 36 + dataSize, !0), writeStr(8, "WAVE"), writeStr(12, "fmt "), dv.setUint32(16, 16, !0), dv.setUint16(20, 1, !0), dv.setUint16(22, numChannels, !0), dv.setUint32(24, sampleRate, !0), dv.setUint32(28, sampleRate * blockAlign, !0), dv.setUint16(32, blockAlign, !0), dv.setUint16(34, 16, !0), writeStr(36, "data"), dv.setUint32(40, dataSize, !0);
+  let channels = [];
+  for (let c = 0; c < numChannels; c += 1) channels.push(buffer.getChannelData(c));
+  let off = 44;
+  for (let i = 0; i < length; i += 1)
+    for (let c = 0; c < numChannels; c += 1) {
+      let s = Math.max(-1, Math.min(1, channels[c][i]));
+      dv.setInt16(off, s < 0 ? s * 32768 : s * 32767, !0), off += 2;
+    }
+  return out;
+}
 function patchWavSampleRate(arrayBuffer, pitchRatio) {
   if (!arrayBuffer || arrayBuffer.byteLength < 44) return null;
   let copy = arrayBuffer.slice(0), dv = new DataView(copy);
@@ -31076,12 +31097,12 @@ function createTtsPlayer({
       return audioCtx.state === "suspended" && audioCtx.resume().catch(() => {
       }), audioCtx;
     let Ctx = window.AudioContext || window.webkitAudioContext;
-    return Ctx ? (audioCtx = new Ctx(), gainNode = audioCtx.createGain(), gainNode.gain.value = muted ? 0 : volume, analyser = audioCtx.createAnalyser(), analyser.fftSize = 512, analyser.smoothingTimeConstant = lipSmoothing, freqData = new Uint8Array(analyser.frequencyBinCount), analyser.connect(gainNode), gainNode.connect(audioCtx.destination), audioCtx) : null;
+    return Ctx ? (audioCtx = new Ctx(), audioCtx.__hermesAvatarOwn = !0, gainNode = audioCtx.createGain(), gainNode.gain.value = muted ? 0 : volume, analyser = audioCtx.createAnalyser(), analyser.fftSize = 512, analyser.smoothingTimeConstant = lipSmoothing, freqData = new Uint8Array(analyser.frequencyBinCount), analyser.connect(gainNode), gainNode.connect(audioCtx.destination), audioCtx) : null;
   }
   function setPlaying(next) {
     playing !== next && (playing = next, onPlayingChange?.(next), next || onLipSync?.({ aa: 0, ih: 0, ou: 0, active: !1 }));
   }
-  function bandAvg(binStart, binEnd) {
+  function bandAvg2(binStart, binEnd) {
     if (!freqData) return 0;
     let s = Math.max(0, Math.min(freqData.length - 1, binStart)), e = Math.max(s + 1, Math.min(freqData.length, binEnd)), sum = 0;
     for (let i = s; i < e; i += 1) sum += freqData[i];
@@ -31093,7 +31114,7 @@ function createTtsPlayer({
       return;
     }
     rafId = requestAnimationFrame(tickLipSync), analyser.getByteFrequencyData(freqData);
-    let hzPerBin = audioCtx.sampleRate / 2 / analyser.frequencyBinCount, toBin = (hz) => Math.round(hz / hzPerBin), low = bandAvg(toBin(140), toBin(420)), mid = bandAvg(toBin(420), toBin(1200)), high = bandAvg(toBin(1300), toBin(3200)), gate = lipGate, shape = (v, gain) => {
+    let hzPerBin = audioCtx.sampleRate / 2 / analyser.frequencyBinCount, toBin = (hz) => Math.round(hz / hzPerBin), low = bandAvg2(toBin(140), toBin(420)), mid = bandAvg2(toBin(420), toBin(1200)), high = bandAvg2(toBin(1300), toBin(3200)), gate = lipGate, shape = (v, gain) => {
       let x = Math.min(1, Math.max(0, (v - gate) * gain));
       return Math.pow(x, 1.4);
     }, aa = shape(mid * 0.72 + low * 0.28, 1.45), ih = shape(high, 1.15) * 0.3, ou = shape(Math.max(0, low - high * 0.4), 1.2) * 0.42, sum = aa + ih + ou, maxStack = lipMaxStack;
@@ -31150,14 +31171,14 @@ function createTtsPlayer({
       }
     });
   }
-  function playWithMediaElement(ab, gen) {
+  function playWithMediaElement(ab, gen, mime = "audio/wav") {
     let ctx = ensureAudio(), el = ensureMediaEl(ctx);
     if (!el) return Promise.resolve(!1);
-    let needPitch = Math.abs(pitch) > 0.05, wavBuf = ab, actualRatio = 1;
+    let needPitch = Math.abs(pitch) > 0.05, mediaBuf = ab, actualRatio = 1;
     if (needPitch) {
       let patched = patchWavSampleRate(ab, Math.pow(2, pitch / 12));
       if (!patched) return Promise.resolve(!1);
-      wavBuf = patched.buffer, actualRatio = patched.actualRatio;
+      mediaBuf = patched.buffer, actualRatio = patched.actualRatio;
     }
     return new Promise((resolve) => {
       if (disposed || gen !== generation) {
@@ -31165,7 +31186,7 @@ function createTtsPlayer({
         return;
       }
       releaseBlobUrl();
-      let blob = new Blob([wavBuf], { type: "audio/wav" }), url = URL.createObjectURL(blob);
+      let blob = new Blob([mediaBuf], { type: mime || "audio/wav" }), url = URL.createObjectURL(blob);
       currentBlobUrl = url, currentPitchRatio = actualRatio;
       let settled = !1, finish = (ok) => {
         settled || (settled = !0, el.onended = null, el.onerror = null, cancelMediaPlay === abortFn && (cancelMediaPlay = null), releaseBlobUrl(), resolve(ok));
@@ -31201,11 +31222,17 @@ function createTtsPlayer({
         let ctx = ensureAudio();
         if (ctx)
           try {
-            let ab = res.arrayBuffer || base64ToArrayBuffer(res.audio_b64), useTransform = Math.abs(speed - 1) > 5e-3 || Math.abs(pitch) > 0.05;
-            if (useTransform && (await playWithMediaElement(ab, myGen) || disposed || myGen !== generation))
-              continue;
-            let decoded = await ctx.decodeAudioData(ab.slice(0));
-            if (disposed || myGen !== generation) break;
+            let ab = res.arrayBuffer || base64ToArrayBuffer(res.audio_b64), mime = res.mime || "audio/wav", useTransform = Math.abs(speed - 1) > 5e-3 || Math.abs(pitch) > 0.05, needPitch = Math.abs(pitch) > 0.05, decoded = null;
+            if (useTransform) {
+              let mediaBuf = ab, mediaMime = mime;
+              if (needPitch && mime !== "audio/wav") {
+                if (decoded = await ctx.decodeAudioData(ab.slice(0)), disposed || myGen !== generation) break;
+                mediaBuf = audioBufferToWav(decoded), mediaMime = "audio/wav";
+              }
+              if (await playWithMediaElement(mediaBuf, myGen, mediaMime) || disposed || myGen !== generation) continue;
+            }
+            if (!decoded && (decoded = await ctx.decodeAudioData(ab.slice(0)), disposed || myGen !== generation))
+              break;
             await playAudioBuffer(decoded, myGen, useTransform);
           } catch (err) {
             onError?.(err);
@@ -31329,6 +31356,165 @@ function createTtsPlayer({
   };
 }
 
+// src/talk-bridge.js
+var TAP_KEY = "__hermesAvatarAudioTap";
+function ensureAudioTap() {
+  if (typeof window > "u" || typeof AudioNode > "u") return null;
+  if (window[TAP_KEY]) return window[TAP_KEY];
+  let state = {
+    contexts: /* @__PURE__ */ new Set(),
+    // Set<{ ctx, analyser, freqData }>
+    byCtx: /* @__PURE__ */ new WeakMap()
+  }, origConnect = AudioNode.prototype.connect;
+  return AudioNode.prototype.connect = function(...args) {
+    let result = origConnect.apply(this, args);
+    try {
+      let dest = args[0];
+      if (dest && typeof AudioDestinationNode < "u" && dest instanceof AudioDestinationNode && dest.context && !dest.context.__hermesAvatarOwn && !(this instanceof AnalyserNode)) {
+        let ctx = dest.context, entry = state.byCtx.get(ctx);
+        if (!entry) {
+          let analyser = ctx.createAnalyser();
+          analyser.fftSize = 512, analyser.smoothingTimeConstant = 0.45, entry = {
+            ctx,
+            analyser,
+            freqData: new Uint8Array(analyser.frequencyBinCount)
+          }, state.byCtx.set(ctx, entry), state.contexts.add(entry);
+        }
+        origConnect.call(this, entry.analyser);
+      }
+    } catch {
+    }
+    return result;
+  }, state.origConnect = origConnect, window[TAP_KEY] = state, state;
+}
+function findVoiceStrip() {
+  return typeof document > "u" ? null : document.querySelector('[data-slot="portal-voice-strip"]');
+}
+function findVoiceGlow() {
+  return typeof document > "u" ? null : document.querySelector('[data-slot="portal-voice-glow"]');
+}
+function findTalkStartButton() {
+  return typeof document > "u" ? null : document.querySelector("button.portal-composer-talk") || document.querySelector('button[aria-label="Talk to Hermes"]');
+}
+function inferPhase(active, speaking, muted, statusText) {
+  if (!active) return "idle";
+  if (speaking) return "speaking";
+  if (muted) return "muted";
+  let s = String(statusText || "").toLowerCase();
+  return /transcrib|yazıya|çevir|dönüştür|文字起こし|转录/.test(s) ? "transcribing" : /think|düşün|考え|思考/.test(s) ? "thinking" : "listening";
+}
+function readMicLevel() {
+  let glow = findVoiceGlow();
+  if (!glow) return 0;
+  let raw = glow.style?.getPropertyValue("--voice-glow-scale"), scale = parseFloat(raw);
+  return Number.isFinite(scale) ? Math.max(0, Math.min(1, (scale - 0.25) / 0.9)) : 0;
+}
+function bandAvg(freqData, binStart, binEnd) {
+  let s = Math.max(0, Math.min(freqData.length - 1, binStart)), e = Math.max(s + 1, Math.min(freqData.length, binEnd)), sum = 0;
+  for (let i = s; i < e; i += 1) sum += freqData[i];
+  return sum / ((e - s) * 255);
+}
+var IDLE_TALK_STATE = Object.freeze({
+  active: !1,
+  canStart: !1,
+  muted: !1,
+  speaking: !1,
+  phase: "idle",
+  statusText: "",
+  micLevel: 0,
+  hasAudioTap: !1
+});
+function createTalkBridge({ onStateChange, onLipSync, getLipConfig } = {}) {
+  let tap = ensureAudioTap(), disposed = !1, current = { ...IDLE_TALK_STATE }, observer = null, pollTimer = null, rafId = 0, lastAudioEnergyAt = 0;
+  function emitIfChanged(next) {
+    if (!(next.active !== current.active || next.canStart !== current.canStart || next.muted !== current.muted || next.speaking !== current.speaking || next.phase !== current.phase || next.statusText !== current.statusText || next.hasAudioTap !== current.hasAudioTap || Math.abs(next.micLevel - current.micLevel) > 0.04)) return;
+    let prev = current;
+    current = next, onStateChange?.(next, prev);
+  }
+  function stopLipLoop() {
+    rafId && (cancelAnimationFrame(rafId), rafId = 0);
+  }
+  function sampleLipSync() {
+    if (disposed || !current.active || !current.speaking) {
+      rafId = 0;
+      return;
+    }
+    if (rafId = requestAnimationFrame(sampleLipSync), !tap || tap.contexts.size === 0) return;
+    let cfg = getLipConfig?.() || {}, gate = Math.max(0.01, Math.min(0.4, Number(cfg.gate ?? 0.095))), smoothing = Math.max(0.05, Math.min(0.95, Number(cfg.smoothing ?? 0.45))), maxStack = Math.max(0.2, Math.min(1.2, Number(cfg.maxStack ?? 0.55))), bestEnergy = 0, best = null;
+    for (let entry of [...tap.contexts]) {
+      if (entry.ctx.state === "closed") {
+        tap.contexts.delete(entry);
+        continue;
+      }
+      if (entry.ctx.state !== "running") continue;
+      entry.analyser.smoothingTimeConstant = smoothing, entry.analyser.getByteFrequencyData(entry.freqData);
+      let hzPerBin = entry.ctx.sampleRate / 2 / entry.analyser.frequencyBinCount, toBin = (hz) => Math.round(hz / hzPerBin), low2 = bandAvg(entry.freqData, toBin(140), toBin(420)), mid2 = bandAvg(entry.freqData, toBin(420), toBin(1200)), high2 = bandAvg(entry.freqData, toBin(1300), toBin(3200)), energy = low2 + mid2 + high2;
+      energy > bestEnergy && (bestEnergy = energy, best = { low: low2, mid: mid2, high: high2 });
+    }
+    let now2 = performance.now();
+    best && bestEnergy > 0.03 && (lastAudioEnergyAt = now2);
+    let tapLive = now2 - lastAudioEnergyAt < 1800;
+    if (tapLive !== current.hasAudioTap && emitIfChanged({ ...current, hasAudioTap: tapLive }), !tapLive) {
+      onLipSync?.({ aa: 0, ih: 0, ou: 0, active: !1 });
+      return;
+    }
+    let { low, mid, high } = best || { low: 0, mid: 0, high: 0 }, shape = (v, gain) => {
+      let x = Math.min(1, Math.max(0, (v - gate) * gain));
+      return Math.pow(x, 1.4);
+    }, aa = shape(mid * 0.72 + low * 0.28, 1.45), ih = shape(high, 1.15) * 0.3, ou = shape(Math.max(0, low - high * 0.4), 1.2) * 0.42, sum = aa + ih + ou;
+    if (sum > maxStack) {
+      let s = maxStack / sum;
+      aa *= s, ih *= s, ou *= s;
+    }
+    onLipSync?.({ aa, ih, ou, active: !0 });
+  }
+  function scan() {
+    if (disposed) return;
+    let strip = findVoiceStrip(), active = !!strip, muted = !!(strip && strip.hasAttribute("data-muted")), speaking = !!(strip && strip.hasAttribute("data-speaking")), statusText = strip ? String(strip.querySelector('[data-slot="portal-voice-status"]')?.textContent || "").trim() : "", phase = inferPhase(active, speaking, muted, statusText), micLevel = active && !muted ? readMicLevel() : 0, canStart = active || !!findTalkStartButton(), hasAudioTap = active && speaking ? current.hasAudioTap : !1;
+    emitIfChanged({
+      active,
+      canStart,
+      muted,
+      speaking,
+      phase,
+      statusText,
+      micLevel,
+      hasAudioTap
+    }), active && speaking ? rafId || (rafId = requestAnimationFrame(sampleLipSync)) : rafId && (stopLipLoop(), onLipSync?.({ aa: 0, ih: 0, ou: 0, active: !1 }));
+  }
+  return typeof MutationObserver < "u" && typeof document < "u" && document.body && (observer = new MutationObserver(() => scan()), observer.observe(document.body, {
+    childList: !0,
+    subtree: !0,
+    attributes: !0,
+    attributeFilter: ["data-speaking", "data-muted", "data-slot", "style"]
+  })), typeof window < "u" && (pollTimer = window.setInterval(scan, 250), scan()), {
+    getState: () => current,
+    startTalk() {
+      if (findVoiceStrip()) return !0;
+      let btn = findTalkStartButton();
+      return !btn || btn.disabled ? !1 : (btn.click(), window.setTimeout(scan, 60), !0);
+    },
+    toggleMute() {
+      let strip = findVoiceStrip();
+      if (!strip) return !1;
+      let btn = strip.querySelector("button[aria-pressed]");
+      return !btn || btn.disabled ? !1 : (btn.click(), window.setTimeout(scan, 60), !0);
+    },
+    endTalk() {
+      let strip = findVoiceStrip();
+      if (!strip) return !1;
+      let btn = strip.querySelector("button.portal-voice-end");
+      return !btn || btn.disabled ? !1 : (btn.click(), window.setTimeout(scan, 60), !0);
+    },
+    toggleTalk() {
+      return findVoiceStrip() ? this.endTalk() : this.startTalk();
+    },
+    dispose() {
+      disposed = !0, stopLipLoop(), observer && (observer.disconnect(), observer = null), pollTimer && (window.clearInterval(pollTimer), pollTimer = null), onLipSync?.({ aa: 0, ih: 0, ou: 0, active: !1 });
+    }
+  };
+}
+
 // src/emotion-engine.js
 var EMOTION_MODELS = [
   "qwen3.5:4b",
@@ -31414,7 +31600,7 @@ async function classifyViaOllamaDirect(text, model) {
     source: "ollama-direct"
   };
 }
-var SUMMARIZE_SYSTEM = 'You convert an AI assistant reply into natural speech for a 3D avatar and classify its tone. Respond with JSON only: {"speech": "...", "emotion": "neutral|happy|relaxed|surprised|sad|angry", "intensity": 0.3..1.0}. Default emotion to neutral for normal status, technical, or polite replies \u2014 only pick non-neutral when strongly expressed. Rules for speech: 1 to 2 short, natural conversational sentences in first person as the assistant. Summarize the main answer or outcome clearly. NEVER read file paths, code, flags, URLs, markdown, arrows, or long bullet lists. Keep it under 35 words.', TECH_RE = /(```|\n\s*[-*•]\s|\n\s*\d+\.\s|->|=>|[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+\.[a-z]{1,5}|[A-Za-z]:\\)/;
+var SUMMARIZE_SYSTEM = 'You convert an AI assistant reply into natural speech for a 3D avatar and classify its tone. Respond with JSON only: {"speech": "...", "emotion": "neutral|happy|relaxed|surprised|sad|angry", "intensity": 0.3..1.0}. Default emotion to neutral for normal status, technical, or polite replies \u2014 only pick non-neutral when strongly expressed. Rules for speech: 1 to 2 short, natural conversational sentences in first person as the assistant. Always write speech in the exact same language as the input reply (Turkish stays Turkish, English stays English). Summarize the main answer or outcome clearly. NEVER read file paths, code, flags, URLs, markdown, arrows, or long bullet lists. Keep it under 35 words.', TECH_RE = /(```|\n\s*[-*•]\s|\n\s*\d+\.\s|->|=>|[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+\.[a-z]{1,5}|[A-Za-z]:\\)/;
 function needsSpeechSummary(rawText) {
   let s = String(rawText || "").trim();
   return s.length > 140 ? !0 : TECH_RE.test(s);
@@ -31636,7 +31822,8 @@ function AvatarSettingsPage({ atoms, actions }) {
                   border: "1px solid rgba(255,255,255,0.08)"
                 },
                 children: [
-                  "Pocket TTS: ",
+                  String(settings.tts_voice || "").startsWith("edge:") ? "Edge TTS" : "Pocket TTS",
+                  ": ",
                   ttsReady ? "Online" : "Offline"
                 ]
               }
@@ -32266,13 +32453,17 @@ function AvatarSettingsPage({ atoms, actions }) {
             /* @__PURE__ */ jsxs("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }, children: [
               /* @__PURE__ */ jsx("span", { style: { fontSize: 12 }, children: "Voice" }),
               /* @__PURE__ */ jsxs("div", { style: { display: "flex", gap: 6, alignItems: "center" }, children: [
-                /* @__PURE__ */ jsx(
+                /* @__PURE__ */ jsxs(
                   "select",
                   {
                     value: settings.tts_voice || "azelma",
                     onChange: (e) => actions.patchSettings({ tts_voice: e.target.value }),
                     style: inputStyle,
-                    children: ttsVoices.map((v) => /* @__PURE__ */ jsx("option", { value: v, children: v }, v))
+                    children: [
+                      ttsVoices.some((v) => v.startsWith("edge:")) && /* @__PURE__ */ jsx("optgroup", { label: "Edge TTS (TR / Multilingual)", children: ttsVoices.filter((v) => v.startsWith("edge:")).map((v) => /* @__PURE__ */ jsx("option", { value: v, children: v }, v)) }),
+                      ttsVoices.some((v) => v.startsWith("custom:")) && /* @__PURE__ */ jsx("optgroup", { label: "Custom", children: ttsVoices.filter((v) => v.startsWith("custom:")).map((v) => /* @__PURE__ */ jsx("option", { value: v, children: v }, v)) }),
+                      /* @__PURE__ */ jsx("optgroup", { label: "Pocket TTS (EN)", children: ttsVoices.filter((v) => !v.startsWith("edge:") && !v.startsWith("custom:")).map((v) => /* @__PURE__ */ jsx("option", { value: v, children: v }, v)) })
+                    ]
                   }
                 ),
                 /* @__PURE__ */ jsx("button", { type: "button", style: btnStyle, onClick: () => voiceFileRef.current?.click(), children: "Clone .wav" }),
@@ -32319,17 +32510,17 @@ function AvatarSettingsPage({ atoms, actions }) {
                       " ",
                       /* @__PURE__ */ jsxs("span", { style: { color: "var(--muted-foreground, #9ca3af)" }, children: [
                         "(",
-                        cv.filename,
+                        cv.name,
                         ")"
                       ] })
                     ] }),
                     /* @__PURE__ */ jsxs("div", { style: { display: "flex", gap: 4 }, children: [
                       /* @__PURE__ */ jsx("button", { type: "button", style: btnStyle, onClick: () => actions.patchSettings({ tts_voice: cv.id }), children: "Use" }),
-                      /* @__PURE__ */ jsx("button", { type: "button", style: btnStyle, onClick: () => actions.deleteCustomVoice?.(cv.filename), children: "\xD7" })
+                      /* @__PURE__ */ jsx("button", { type: "button", style: btnStyle, onClick: () => actions.deleteCustomVoice?.(cv.name), children: "\xD7" })
                     ] })
                   ]
                 },
-                cv.filename
+                cv.name
               )),
               voiceMsg && /* @__PURE__ */ jsx("div", { style: { fontSize: 11, color: "var(--muted-foreground, #9ca3af)" }, children: voiceMsg })
             ] }),
@@ -32595,7 +32786,14 @@ function AvatarSettingsPage({ atoms, actions }) {
 
 // src/desktop-plugin.jsx
 import { Fragment as Fragment2, jsx as jsx2, jsxs as jsxs2 } from "react/jsx-runtime";
-var ID = "hermes-avatar", POCKET_VOICES = [
+var ID = "hermes-avatar", EDGE_VOICES = [
+  "edge:tr-Emel",
+  "edge:tr-Ahmet",
+  "edge:AvaMultilingual",
+  "edge:EmmaMultilingual",
+  "edge:AndrewMultilingual",
+  "edge:BrianMultilingual"
+], POCKET_VOICES = [
   "azelma",
   "fantine",
   "eve",
@@ -32613,7 +32811,7 @@ var ID = "hermes-avatar", POCKET_VOICES = [
   "javert",
   "michael",
   "paul"
-], $agentState = atom("idle"), $isSleeping = atom(!1), $animations = atom([]), $activeAnimation = atom(""), $modelCatalog = atom([]), $customVoices = atom([]), $activeTool = atom(""), $settingsOpen = atom(!1), $resetCamSeq = atom(0), $exprOverride = atom("neutral"), $speakTick = atom(0), $ttsMuted = atom(!1), $ttsPlaying = atom(!1), $lastMood = atom(null), $settings = atom({ ...DEFAULT_SETTINGS }), $models = atom([]), $selectedModel = atom(""), $modelInspect = atom({ model: "", materials: [], meshes: [] }), $ttsReady = atom(!1), $ttsVoices = atom(POCKET_VOICES), $backendOffline = atom(!1), pluginCtx = null, disposePane = null, activeTtsPlayer = null, activeEngine = null, activeSettings = { ...DEFAULT_SETTINGS }, activeSaveTimer = null, pendingServerPatch = {}, serverSettingsSynced = !1, localSettingsDirty = !1, LOCAL_DISPLAY_KEYS = [
+], $agentState = atom("idle"), $isSleeping = atom(!1), $animations = atom([]), $activeAnimation = atom(""), $modelCatalog = atom([]), $customVoices = atom([]), $activeTool = atom(""), $settingsOpen = atom(!1), $resetCamSeq = atom(0), $exprOverride = atom("neutral"), $speakTick = atom(0), $ttsMuted = atom(!1), $ttsPlaying = atom(!1), $lastMood = atom(null), $settings = atom({ ...DEFAULT_SETTINGS }), $models = atom([]), $selectedModel = atom(""), $modelInspect = atom({ model: "", materials: [], meshes: [] }), $ttsReady = atom(!1), $ttsVoices = atom([...EDGE_VOICES, ...POCKET_VOICES]), $backendOffline = atom(!1), $talkState = atom({ ...IDLE_TALK_STATE }), pluginCtx = null, disposePane = null, activeTtsPlayer = null, activeEngine = null, activeTalkBridge = null, activeSettings = { ...DEFAULT_SETTINGS }, activeSaveTimer = null, pendingServerPatch = {}, serverSettingsSynced = !1, localSettingsDirty = !1, LOCAL_DISPLAY_KEYS = [
   "display_mode",
   "last_visible_mode",
   "overlay_x",
@@ -32707,7 +32905,7 @@ async function runAutoEmotion(text) {
 async function speakReplySmart(fullText) {
   let snippet = String(fullText || "").trim();
   if (snippet.length < 2) return;
-  let autoTtsOn = !!(activeSettings.tts_enabled && activeSettings.tts_auto_speak && !$ttsMuted.get()), mode = activeSettings.tts_speech_mode || "smart", myGen = classifyGen;
+  let autoTtsOn = !!(!!!$talkState.get()?.active && activeSettings.tts_enabled && activeSettings.tts_auto_speak && !$ttsMuted.get()), mode = activeSettings.tts_speech_mode || "smart", myGen = classifyGen;
   if (mode === "first") {
     if (autoTtsOn) {
       let shortText = extractFirstSentences(snippet, 2);
@@ -32747,6 +32945,7 @@ function extractPayloadText(payload) {
   ) : "";
 }
 async function synthesizeSpeech(text, voice) {
+  let isEdge = typeof voice == "string" && voice.startsWith("edge:");
   if (pluginCtx?.rest)
     try {
       let res = await pluginCtx.rest("/tts/speak", {
@@ -32755,8 +32954,11 @@ async function synthesizeSpeech(text, voice) {
         timeoutMs: 45e3
       });
       if (res?.audio_b64) return res;
-    } catch {
+    } catch (err) {
+      if (isEdge) throw err;
     }
+  if (isEdge)
+    throw new Error("Edge TTS requires the Hermes plugin backend");
   let fd = new FormData();
   fd.append("text", text), voice && fd.append("voice_url", voice);
   let resp = await fetch("http://127.0.0.1:8766/tts", {
@@ -32773,15 +32975,16 @@ function base64ToArrayBuffer2(b64) {
   return bytes.buffer;
 }
 function useEffectiveState() {
-  let rawState = useValue2($agentState), activeTool = useValue2($activeTool), busy = useValue2(host.state.busy), awaiting = useValue2(host.state.awaitingResponse);
+  let rawState = useValue2($agentState), activeTool = useValue2($activeTool), talk = useValue2($talkState), busy = useValue2(host.state.busy), awaiting = useValue2(host.state.awaitingResponse);
   useEffect(() => {
     !busy && !awaiting && rawState !== "idle" && ($agentState.set("idle"), $activeTool.set(""));
   }, [busy, awaiting, rawState]);
   let state = rawState;
-  return state === "idle" && (awaiting || busy) && (state = "thinking"), { state, activeTool };
+  return talk.active ? talk.speaking ? state = "speaking" : rawState === "working" ? state = "working" : talk.phase === "thinking" || talk.phase === "transcribing" || awaiting || busy ? state = "thinking" : talk.phase === "listening" ? state = "listening" : state = "idle" : state === "idle" && (awaiting || busy) && (state = "thinking"), { state, activeTool, talk };
 }
 var STATE_META = {
   idle: { label: "Idle", color: "#4ade80" },
+  listening: { label: "Listening", color: "#34d399" },
   sleeping: { label: "Sleeping", color: "#818cf8" },
   thinking: { label: "Thinking", color: "#60a5fa" },
   working: { label: "Working", color: "#facc15" },
@@ -32792,7 +32995,7 @@ function clampOverlayRect(rect) {
   return { x: Math.round(x), bottom: Math.round(bottom), width: Math.round(width), height: Math.round(height) };
 }
 function FloatingAvatarOverlay() {
-  let settings = useValue2($settings), ttsMuted = useValue2($ttsMuted), ttsPlaying = useValue2($ttsPlaying), { state } = useEffectiveState(), meta = STATE_META[state] || STATE_META.idle, [hovered, setHovered] = useState2(!1), [orbitUnlocked, setOrbitUnlocked] = useState2(!1), [interacting, setInteracting] = useState2(null), [liveRect, setLiveRect] = useState2(
+  let settings = useValue2($settings), ttsMuted = useValue2($ttsMuted), ttsPlaying = useValue2($ttsPlaying), { state, talk } = useEffectiveState(), meta = STATE_META[state] || STATE_META.idle, [hovered, setHovered] = useState2(!1), [orbitUnlocked, setOrbitUnlocked] = useState2(!1), [interacting, setInteracting] = useState2(null), [liveRect, setLiveRect] = useState2(
     () => clampOverlayRect({
       x: settings.overlay_x,
       bottom: settings.overlay_bottom,
@@ -32965,7 +33168,52 @@ function FloatingAvatarOverlay() {
                   children: orbitUnlocked ? "\u{1F3A5}" : "\u270B"
                 }
               ),
-              ttsPlaying && /* @__PURE__ */ jsx2(
+              talk.active ? /* @__PURE__ */ jsxs2(Fragment2, { children: [
+                /* @__PURE__ */ jsx2(
+                  "button",
+                  {
+                    type: "button",
+                    "data-avatar-no-drag": "1",
+                    title: talk.muted ? "Unmute mic (Talk to Hermes)" : "Mute mic (Talk to Hermes)",
+                    onClick: () => activeTalkBridge?.toggleMute(),
+                    style: {
+                      ...overlayIconBtnStyle,
+                      background: talk.muted ? "rgba(248,113,113,0.24)" : "rgba(52,211,153,0.24)",
+                      color: talk.muted ? "#fca5a5" : "#6ee7b7"
+                    },
+                    children: talk.muted ? "\u{1F399}\u2715" : "\u{1F399}"
+                  }
+                ),
+                /* @__PURE__ */ jsx2(
+                  "button",
+                  {
+                    type: "button",
+                    "data-avatar-no-drag": "1",
+                    title: "End Talk to Hermes",
+                    onClick: () => activeTalkBridge?.endTalk(),
+                    style: {
+                      ...overlayIconBtnStyle,
+                      background: "rgba(248,113,113,0.22)",
+                      color: "#fca5a5"
+                    },
+                    children: "\u25A0"
+                  }
+                )
+              ] }) : talk.canStart ? /* @__PURE__ */ jsx2(
+                "button",
+                {
+                  type: "button",
+                  "data-avatar-no-drag": "1",
+                  title: "Talk to Hermes (Voice Conversation)",
+                  onClick: () => activeTalkBridge?.startTalk(),
+                  style: {
+                    ...overlayIconBtnStyle,
+                    color: "#6ee7b7"
+                  },
+                  children: "\u{1F399}"
+                }
+              ) : null,
+              !talk.active && ttsPlaying && /* @__PURE__ */ jsx2(
                 "button",
                 {
                   type: "button",
@@ -32976,7 +33224,7 @@ function FloatingAvatarOverlay() {
                   children: "\u25A0"
                 }
               ),
-              /* @__PURE__ */ jsx2(
+              !talk.active && /* @__PURE__ */ jsx2(
                 "button",
                 {
                   type: "button",
@@ -33017,6 +33265,69 @@ function FloatingAvatarOverlay() {
                   title: "Hide Avatar",
                   onClick: () => setDisplayMode("hidden"),
                   style: overlayIconBtnStyle,
+                  children: "\u2715"
+                }
+              )
+            ]
+          }
+        ),
+        talk.active && /* @__PURE__ */ jsxs2(
+          "div",
+          {
+            "data-avatar-no-drag": "1",
+            style: {
+              position: "absolute",
+              bottom: 8,
+              left: "50%",
+              transform: "translateX(-50%)",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "3px 9px",
+              borderRadius: 999,
+              background: "rgba(17, 19, 24, 0.84)",
+              border: talk.speaking ? "1px solid rgba(192, 132, 252, 0.55)" : talk.muted ? "1px solid rgba(248, 113, 113, 0.5)" : "1px solid rgba(52, 211, 153, 0.5)",
+              backdropFilter: "blur(10px)",
+              boxShadow: talk.speaking ? "0 0 12px rgba(192, 132, 252, 0.35)" : `0 0 ${Math.round(6 + talk.micLevel * 14)}px rgba(52, 211, 153, ${0.15 + talk.micLevel * 0.45})`,
+              fontSize: 10,
+              fontWeight: 600,
+              color: "#e6e9f2",
+              whiteSpace: "nowrap",
+              zIndex: 5
+            },
+            children: [
+              /* @__PURE__ */ jsx2(
+                "span",
+                {
+                  style: {
+                    width: 6,
+                    height: 6,
+                    borderRadius: "50%",
+                    background: talk.muted ? "#f87171" : meta.color,
+                    flexShrink: 0
+                  }
+                }
+              ),
+              /* @__PURE__ */ jsx2("span", { children: talk.muted ? "Mic muted" : meta.label }),
+              /* @__PURE__ */ jsx2(
+                "button",
+                {
+                  type: "button",
+                  "data-avatar-no-drag": "1",
+                  title: talk.muted ? "Unmute mic" : "Mute mic",
+                  onClick: () => activeTalkBridge?.toggleMute(),
+                  style: { ...overlayIconBtnStyle, padding: "1px 3px", fontSize: 10 },
+                  children: talk.muted ? "\u{1F507}" : "\u{1F399}"
+                }
+              ),
+              /* @__PURE__ */ jsx2(
+                "button",
+                {
+                  type: "button",
+                  "data-avatar-no-drag": "1",
+                  title: "End Talk to Hermes",
+                  onClick: () => activeTalkBridge?.endTalk(),
+                  style: { ...overlayIconBtnStyle, padding: "1px 4px", fontSize: 10, color: "#fca5a5" },
                   children: "\u2715"
                 }
               )
@@ -33138,7 +33449,7 @@ var overlayIconBtnStyle = {
   cursor: "pointer"
 };
 function AvatarStatusChip() {
-  let { state, activeTool } = useEffectiveState(), displayMode = useValue2($settings).display_mode || "pane", isHidden = displayMode === "hidden", isFloating = displayMode === "floating", meta = STATE_META[state] || STATE_META.idle, shortTool = activeTool ? activeTool.replace(/^mcp__[^_]+__/, "") : "", text = isHidden ? "Avatar: Off" : state === "working" && shortTool ? `Avatar: ${shortTool}` : `Avatar: ${meta.label}`;
+  let { state, activeTool, talk } = useEffectiveState(), displayMode = useValue2($settings).display_mode || "pane", isHidden = displayMode === "hidden", isFloating = displayMode === "floating", meta = STATE_META[state] || STATE_META.idle, shortTool = activeTool ? activeTool.replace(/^mcp__[^_]+__/, "") : "", text = isHidden ? "Avatar: Off" : talk.active ? `Avatar: \u{1F399} ${talk.muted ? "Muted" : meta.label}` : state === "working" && shortTool ? `Avatar: ${shortTool}` : `Avatar: ${meta.label}`;
   return /* @__PURE__ */ jsxs2(Fragment2, { children: [
     /* @__PURE__ */ jsxs2("span", { style: { display: "inline-flex", alignItems: "center", height: "100%" }, children: [
       /* @__PURE__ */ jsxs2(
@@ -33203,7 +33514,7 @@ function AvatarStatusChip() {
   ] });
 }
 function AvatarPane({ mode = "pane", orbitUnlocked = !0 } = {}) {
-  let isFloating = mode === "floating", stageRef = useRef2(null), canvasRef = useRef2(null), engineRef = useRef2(null), fileInputRef = useRef2(null), saveTimerRef = useRef2(null), { state: effectiveState, activeTool } = useEffectiveState(), settingsOpen = useValue2($settingsOpen), resetCamSeq = useValue2($resetCamSeq), exprOverride = useValue2($exprOverride), speakTick = useValue2($speakTick), ttsMuted = useValue2($ttsMuted), ttsPlaying = useValue2($ttsPlaying), lastMood = useValue2($lastMood), ttsRef = useRef2(null), settings = useValue2($settings), models = useValue2($models), selectedModel = useValue2($selectedModel), backendOffline = useValue2($backendOffline), ttsReady = useValue2($ttsReady), ttsVoices = useValue2($ttsVoices), setSettingsState = (next) => {
+  let isFloating = mode === "floating", stageRef = useRef2(null), canvasRef = useRef2(null), engineRef = useRef2(null), fileInputRef = useRef2(null), saveTimerRef = useRef2(null), { state: effectiveState, activeTool, talk } = useEffectiveState(), settingsOpen = useValue2($settingsOpen), resetCamSeq = useValue2($resetCamSeq), exprOverride = useValue2($exprOverride), speakTick = useValue2($speakTick), ttsMuted = useValue2($ttsMuted), ttsPlaying = useValue2($ttsPlaying), lastMood = useValue2($lastMood), ttsRef = useRef2(null), settings = useValue2($settings), models = useValue2($models), selectedModel = useValue2($selectedModel), backendOffline = useValue2($backendOffline), ttsReady = useValue2($ttsReady), ttsVoices = useValue2($ttsVoices), setSettingsState = (next) => {
     $settings.set(next), activeSettings = next;
   }, setModels = (v) => $models.set(v), setSelectedModel = (v) => $selectedModel.set(v), setBackendOffline = (v) => $backendOffline.set(v), setTtsReady = (v) => $ttsReady.set(v), setTtsVoices = (v) => $ttsVoices.set(v), [status, setStatus] = useState2({ kind: "loading", text: "Initializing..." }), [fps, setFps] = useState2(0), [dragging, setDragging] = useState2(!1);
   function persistSettings(next, reframe = !1) {
@@ -33388,12 +33699,14 @@ function AvatarPane({ mode = "pane", orbitUnlocked = !0 } = {}) {
     activeSettings = settings;
     let tts = ttsRef.current;
     if (!tts) return;
-    let autoOn = !!(settings.tts_enabled && settings.tts_auto_speak);
+    let autoOn = !!(settings.tts_enabled && settings.tts_auto_speak && !talk.active);
     tts.setEnabled(autoOn), tts.setMuted(ttsMuted), tts.setVolume(settings.tts_volume ?? 0.9), tts.setSpeed(settings.tts_speed ?? 1), tts.setPitch(settings.tts_pitch ?? 0), tts.setVoice(settings.tts_voice || "azelma"), tts.setStripCode(settings.tts_strip_code ?? !0), tts.setLipConfig({
       gate: settings.tts_lip_gate ?? 0.095,
       smoothing: settings.tts_lip_smoothing ?? 0.45,
       maxStack: settings.tts_lip_max_stack ?? 0.55
-    }), engineRef.current?.setMouthFallback(!autoOn || ttsMuted || !ttsReady), engineRef.current?.setAudioState({ muted: ttsMuted, volume: settings.tts_volume ?? 0.9 });
+    });
+    let useFallback = talk.active ? !talk.hasAudioTap : !autoOn || ttsMuted || !ttsReady;
+    engineRef.current?.setMouthFallback(useFallback), engineRef.current?.setAudioState({ muted: ttsMuted, volume: settings.tts_volume ?? 0.9 });
   }, [
     settings.tts_enabled,
     settings.tts_auto_speak,
@@ -33410,10 +33723,13 @@ function AvatarPane({ mode = "pane", orbitUnlocked = !0 } = {}) {
     settings.emotion_intensity,
     settings.emotion_duration_s,
     ttsMuted,
-    ttsReady
+    ttsReady,
+    talk.active,
+    talk.hasAudioTap
   ]), useEffect(() => {
-    engineRef.current?.setAgentState(ttsPlaying ? "speaking" : effectiveState);
-  }, [effectiveState, ttsPlaying]), useEffect(() => {
+    let nextState = talk.active ? talk.speaking ? "speaking" : effectiveState : ttsPlaying ? "speaking" : effectiveState;
+    engineRef.current?.setAgentState(nextState), engineRef.current?.setListeningLevel(talk.active && talk.phase === "listening" ? talk.micLevel : 0);
+  }, [effectiveState, ttsPlaying, talk.active, talk.speaking, talk.phase, talk.micLevel]), useEffect(() => {
     speakTick > 0 && engineRef.current?.pulseSpeak();
   }, [speakTick]), useEffect(() => {
     engineRef.current?.setExpression(exprOverride);
@@ -33537,7 +33853,62 @@ function AvatarPane({ mode = "pane", orbitUnlocked = !0 } = {}) {
                     children: models.map((m) => /* @__PURE__ */ jsx2("option", { value: m.name, style: { background: "#151822" }, children: m.name }, m.name))
                   }
                 ),
-                ttsPlaying && /* @__PURE__ */ jsx2(
+                talk.active ? /* @__PURE__ */ jsxs2(Fragment2, { children: [
+                  /* @__PURE__ */ jsx2(
+                    "button",
+                    {
+                      type: "button",
+                      title: talk.muted ? "Unmute mic (Talk to Hermes)" : "Mute mic (Talk to Hermes)",
+                      onClick: () => activeTalkBridge?.toggleMute(),
+                      style: {
+                        background: talk.muted ? "rgba(248, 113, 113, 0.22)" : "rgba(52, 211, 153, 0.22)",
+                        color: talk.muted ? "#fca5a5" : "#6ee7b7",
+                        border: talk.muted ? "1px solid rgba(248, 113, 113, 0.48)" : "1px solid rgba(52, 211, 153, 0.48)",
+                        borderRadius: 6,
+                        padding: "3px 7px",
+                        fontSize: 11,
+                        cursor: "pointer"
+                      },
+                      children: talk.muted ? "\u{1F399}\u2715" : "\u{1F399}"
+                    }
+                  ),
+                  /* @__PURE__ */ jsx2(
+                    "button",
+                    {
+                      type: "button",
+                      title: "End Talk to Hermes",
+                      onClick: () => activeTalkBridge?.endTalk(),
+                      style: {
+                        background: "rgba(248, 113, 113, 0.22)",
+                        color: "#fca5a5",
+                        border: "1px solid rgba(248, 113, 113, 0.5)",
+                        borderRadius: 6,
+                        padding: "3px 7px",
+                        fontSize: 11,
+                        cursor: "pointer"
+                      },
+                      children: "End"
+                    }
+                  )
+                ] }) : talk.canStart ? /* @__PURE__ */ jsx2(
+                  "button",
+                  {
+                    type: "button",
+                    title: "Talk to Hermes (Voice Conversation)",
+                    onClick: () => activeTalkBridge?.startTalk(),
+                    style: {
+                      background: "rgba(52, 211, 153, 0.16)",
+                      color: "#6ee7b7",
+                      border: "1px solid rgba(52, 211, 153, 0.38)",
+                      borderRadius: 6,
+                      padding: "3px 7px",
+                      fontSize: 11,
+                      cursor: "pointer"
+                    },
+                    children: "\u{1F399} Talk"
+                  }
+                ) : null,
+                !talk.active && ttsPlaying && /* @__PURE__ */ jsx2(
                   "button",
                   {
                     type: "button",
@@ -33555,7 +33926,7 @@ function AvatarPane({ mode = "pane", orbitUnlocked = !0 } = {}) {
                     children: "\u25A0"
                   }
                 ),
-                /* @__PURE__ */ jsx2(
+                !talk.active && /* @__PURE__ */ jsx2(
                   "button",
                   {
                     type: "button",
@@ -33903,14 +34274,18 @@ function AvatarPane({ mode = "pane", orbitUnlocked = !0 } = {}) {
                 /* @__PURE__ */ jsxs2("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" }, children: [
                   /* @__PURE__ */ jsxs2("strong", { style: { fontSize: 11, display: "inline-flex", alignItems: "center", gap: 5 }, children: [
                     /* @__PURE__ */ jsx2("span", { style: { width: 6, height: 6, borderRadius: "50%", background: ttsReady ? "#4ade80" : "#facc15" } }),
-                    "Voice (Pocket TTS)"
+                    "Voice (",
+                    String(settings.tts_voice || "").startsWith("edge:") ? "Edge TTS" : "Pocket TTS",
+                    ")"
                   ] }),
                   /* @__PURE__ */ jsx2(
                     "button",
                     {
                       type: "button",
                       onClick: () => {
-                        $ttsMuted.set(!1), ttsRef.current?.speakText("Hello! Hermes Avatar voice and lip sync are online.");
+                        $ttsMuted.set(!1);
+                        let v = String(settings.tts_voice || ""), sample = v.startsWith("edge:tr-") ? "Merhaba! Hermes Avatar ses ve dudak senkronizasyonu haz\u0131r." : v.startsWith("edge:") ? "Merhaba! Hermes Avatar voice and lip sync are online." : "Hello! Hermes Avatar voice and lip sync are online.";
+                        ttsRef.current?.speakText(sample);
                       },
                       style: miniBtnStyle,
                       children: "Test Voice"
@@ -33919,13 +34294,17 @@ function AvatarPane({ mode = "pane", orbitUnlocked = !0 } = {}) {
                 ] }),
                 /* @__PURE__ */ jsxs2("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }, children: [
                   /* @__PURE__ */ jsx2("span", { style: { color: "#9ca3af" }, children: "Voice" }),
-                  /* @__PURE__ */ jsx2(
+                  /* @__PURE__ */ jsxs2(
                     "select",
                     {
                       value: settings.tts_voice || "azelma",
                       onChange: (e) => patchSettings({ tts_voice: e.target.value }),
                       style: selectStyle,
-                      children: ttsVoices.map((v) => /* @__PURE__ */ jsx2("option", { value: v, children: v }, v))
+                      children: [
+                        ttsVoices.some((v) => v.startsWith("edge:")) && /* @__PURE__ */ jsx2("optgroup", { label: "Edge TTS (TR / Multilingual)", children: ttsVoices.filter((v) => v.startsWith("edge:")).map((v) => /* @__PURE__ */ jsx2("option", { value: v, children: v }, v)) }),
+                        ttsVoices.some((v) => v.startsWith("custom:")) && /* @__PURE__ */ jsx2("optgroup", { label: "Custom", children: ttsVoices.filter((v) => v.startsWith("custom:")).map((v) => /* @__PURE__ */ jsx2("option", { value: v, children: v }, v)) }),
+                        /* @__PURE__ */ jsx2("optgroup", { label: "Pocket TTS (EN)", children: ttsVoices.filter((v) => !v.startsWith("edge:") && !v.startsWith("custom:")).map((v) => /* @__PURE__ */ jsx2("option", { value: v, children: v }, v)) })
+                      ]
                     }
                   )
                 ] }),
@@ -34259,25 +34638,37 @@ var desktop_plugin_default = {
       $settings.set(merged), activeSettings = merged;
     }
     let activeTools = /* @__PURE__ */ new Set();
-    ctx.onEvent("message.start", () => {
-      hadMessageDeltas = !1, replyTextBuf = "", earlyClassified = !1, classifyGen += 1, activeTtsPlayer?.startMessage(), $agentState.set("speaking"), $speakTick.set($speakTick.get() + 1);
+    activeTalkBridge = createTalkBridge({
+      onStateChange: (next, prev) => {
+        $talkState.set(next), next.active && !prev.active && activeTtsPlayer?.stop();
+      },
+      onLipSync: (levels) => {
+        $ttsPlaying.get() || activeEngine?.setLipSync(levels);
+      },
+      getLipConfig: () => ({
+        gate: activeSettings.tts_lip_gate ?? 0.095,
+        smoothing: activeSettings.tts_lip_smoothing ?? 0.45,
+        maxStack: activeSettings.tts_lip_max_stack ?? 0.55
+      })
+    }), ctx.onEvent("message.start", () => {
+      hadMessageDeltas = !1, replyTextBuf = "", earlyClassified = !1, classifyGen += 1, $talkState.get().active || activeTtsPlayer?.startMessage(), $agentState.set("speaking"), $speakTick.set($speakTick.get() + 1);
     }), ctx.onEvent("message.delta", ({ payload } = {}) => {
       let chunk = extractPayloadText(payload);
       if (chunk) {
         hadMessageDeltas = !0, replyTextBuf += chunk;
         let mode = activeSettings.tts_speech_mode || "smart";
-        mode === "full" && activeTtsPlayer?.pushDelta(chunk);
+        mode === "full" && !$talkState.get().active && activeTtsPlayer?.pushDelta(chunk);
         let inline = parseInlineMoodTag(chunk);
         inline && activeSettings.emotion_enabled ? (applyEmotionResult(inline), earlyClassified = !0) : mode === "full" && !earlyClassified && replyTextBuf.length >= 110 && (earlyClassified = !0, runAutoEmotion(replyTextBuf));
       }
       $agentState.set("speaking"), $speakTick.set($speakTick.get() + 1);
     }), ctx.onEvent("message.complete", ({ payload } = {}) => {
-      let mode = activeSettings.tts_speech_mode || "smart";
+      let mode = activeSettings.tts_speech_mode || "smart", talkActive = !!$talkState.get().active;
       if (!hadMessageDeltas) {
         let full = extractPayloadText(payload);
-        full && (replyTextBuf += full, mode === "full" && activeTtsPlayer?.pushDelta(full));
+        full && (replyTextBuf += full, mode === "full" && !talkActive && activeTtsPlayer?.pushDelta(full));
       }
-      mode === "full" ? (activeTtsPlayer?.flush(), replyTextBuf.trim().length >= 4 && runAutoEmotion(replyTextBuf)) : replyTextBuf.trim().length >= 2 && speakReplySmart(replyTextBuf), $agentState.set(activeTools.size > 0 ? "working" : "idle");
+      mode === "full" ? (talkActive || activeTtsPlayer?.flush(), replyTextBuf.trim().length >= 4 && runAutoEmotion(replyTextBuf)) : replyTextBuf.trim().length >= 2 && speakReplySmart(replyTextBuf), $agentState.set(activeTools.size > 0 ? "working" : "idle");
     }), ctx.onEvent("tool.start", ({ payload } = {}) => {
       let tid = payload?.tool_id || payload?.id || String(Date.now());
       activeTools.add(tid), payload?.name && $activeTool.set(String(payload.name)), $agentState.set("working");
@@ -34338,8 +34729,7 @@ var desktop_plugin_default = {
         let buf = await file.arrayBuffer();
         await ctx.rest("/animations/upload", {
           method: "POST",
-          file: {
-            field: "file",
+          upload: {
             filename: file.name,
             contentType: "application/octet-stream",
             bytes: new Uint8Array(buf)
@@ -34368,8 +34758,7 @@ var desktop_plugin_default = {
         if (!file) return null;
         let buf = await file.arrayBuffer(), res = await ctx.rest("/voices/upload", {
           method: "POST",
-          file: {
-            field: "file",
+          upload: {
             filename: file.name,
             contentType: file.name.toLowerCase().endsWith(".wav") ? "audio/wav" : "application/octet-stream",
             bytes: new Uint8Array(buf)
@@ -34379,7 +34768,8 @@ var desktop_plugin_default = {
         return Array.isArray(st?.voices) && $ttsVoices.set(st.voices), Array.isArray(st?.custom_voices) && $customVoices.set(st.custom_voices), res?.voice?.id && patchSharedSettings({ tts_voice: res.voice.id }), res;
       },
       deleteCustomVoice: async (filename) => {
-        await ctx.rest(`/voices/${encodeURIComponent(filename)}`, { method: "DELETE", timeoutMs: 8e3 });
+        if (!filename) return;
+        await ctx.rest(`/voices/${encodeURIComponent(filename)}`, { method: "DELETE", timeoutMs: 8e3 }), $settings.get().tts_voice === `custom:${filename}` && patchSharedSettings({ tts_voice: "azelma" });
         let st = await ctx.rest("/tts/status", { timeoutMs: 8e3 });
         Array.isArray(st?.voices) && $ttsVoices.set(st.voices), Array.isArray(st?.custom_voices) && $customVoices.set(st.custom_voices);
       },
@@ -34496,6 +34886,16 @@ var desktop_plugin_default = {
         }
       },
       {
+        id: "toggle-talk",
+        area: PALETTE_AREA,
+        data: {
+          id: "hermes-avatar.toggle-talk",
+          label: "Avatar: Toggle Talk to Hermes (Voice Conversation)",
+          keywords: ["avatar", "talk", "voice", "mic", "conversation", "hermes"],
+          run: () => activeTalkBridge?.toggleTalk()
+        }
+      },
+      {
         id: "reset-overlay-pos",
         area: PALETTE_AREA,
         data: {
@@ -34506,7 +34906,7 @@ var desktop_plugin_default = {
         }
       }
     ]), ctx.onDispose(() => {
-      disposePane && (disposePane(), disposePane = null), activeTools.clear(), $agentState.set("idle"), $activeTool.set(""), pluginCtx = null;
+      activeTalkBridge && (activeTalkBridge.dispose(), activeTalkBridge = null), $talkState.set({ ...IDLE_TALK_STATE }), disposePane && (disposePane(), disposePane = null), activeTools.clear(), $agentState.set("idle"), $activeTool.set(""), pluginCtx = null;
     });
   }
 };

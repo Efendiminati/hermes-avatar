@@ -12,3 +12,4 @@ assets/voices/*.safetensors
 assets/voices/*.wav
 graphify-out/
 .agent-lock
+assets/settings.json.bak*

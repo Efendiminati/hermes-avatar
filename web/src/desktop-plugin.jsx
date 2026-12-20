@@ -16,6 +16,7 @@ import {
   createVrmEngine,
 } from './vrm-engine.js';
 import { createTtsPlayer } from './tts-player.js';
+import { createTalkBridge, IDLE_TALK_STATE } from './talk-bridge.js';
 import {
   EMOTION_MODELS,
   classifyEmotion,
@@ -27,6 +28,11 @@ import {
 import { AvatarSettingsPage } from './avatar-settings-page.jsx';
 
 const ID = 'hermes-avatar';
+const EDGE_VOICES = [
+  'edge:tr-Emel', 'edge:tr-Ahmet',
+  'edge:AvaMultilingual', 'edge:EmmaMultilingual',
+  'edge:AndrewMultilingual', 'edge:BrianMultilingual',
+];
 const POCKET_VOICES = [
   'azelma', 'fantine', 'eve', 'anna', 'jane', 'mary', 'vera', 'eponine',
   'alba', 'cosette', 'marius', 'george', 'charles', 'jean', 'javert', 'michael', 'paul',
@@ -51,13 +57,15 @@ const $models = atom([]);
 const $selectedModel = atom('');
 const $modelInspect = atom({ model: '', materials: [], meshes: [] });
 const $ttsReady = atom(false);
-const $ttsVoices = atom(POCKET_VOICES);
+const $ttsVoices = atom([...EDGE_VOICES, ...POCKET_VOICES]);
 const $backendOffline = atom(false);
+const $talkState = atom({ ...IDLE_TALK_STATE });
 
 let pluginCtx = null;
 let disposePane = null;
 let activeTtsPlayer = null;
 let activeEngine = null;
+let activeTalkBridge = null;
 let activeSettings = { ...DEFAULT_SETTINGS };
 let activeSaveTimer = null;
 let pendingServerPatch = {};
@@ -201,7 +209,8 @@ async function runAutoEmotion(text) {
 async function speakReplySmart(fullText) {
   const snippet = String(fullText || '').trim();
   if (snippet.length < 2) return;
-  const autoTtsOn = Boolean(activeSettings.tts_enabled && activeSettings.tts_auto_speak && !$ttsMuted.get());
+  const talkActive = Boolean($talkState.get()?.active);
+  const autoTtsOn = Boolean(!talkActive && activeSettings.tts_enabled && activeSettings.tts_auto_speak && !$ttsMuted.get());
   const mode = activeSettings.tts_speech_mode || 'smart';
   const myGen = classifyGen;
 
@@ -254,6 +263,7 @@ function extractPayloadText(payload) {
 }
 
 async function synthesizeSpeech(text, voice) {
+  const isEdge = typeof voice === 'string' && voice.startsWith('edge:');
   if (pluginCtx?.rest) {
     try {
       const res = await pluginCtx.rest('/tts/speak', {
@@ -262,9 +272,13 @@ async function synthesizeSpeech(text, voice) {
         timeoutMs: 45000,
       });
       if (res?.audio_b64) return res;
-    } catch {
+    } catch (err) {
+      if (isEdge) throw err;
       // Gateway may not have restarted yet; fall back to local pocket-tts server
     }
+  }
+  if (isEdge) {
+    throw new Error('Edge TTS requires the Hermes plugin backend');
   }
   const fd = new FormData();
   fd.append('text', text);
@@ -290,6 +304,7 @@ function base64ToArrayBuffer(b64) {
 function useEffectiveState() {
   const rawState = useValue($agentState);
   const activeTool = useValue($activeTool);
+  const talk = useValue($talkState);
   const busy = useValue(host.state.busy);
   const awaiting = useValue(host.state.awaitingResponse);
 
@@ -301,14 +316,21 @@ function useEffectiveState() {
   }, [busy, awaiting, rawState]);
 
   let state = rawState;
-  if (state === 'idle' && (awaiting || busy)) {
+  if (talk.active) {
+    if (talk.speaking) state = 'speaking';
+    else if (rawState === 'working') state = 'working';
+    else if (talk.phase === 'thinking' || talk.phase === 'transcribing' || awaiting || busy) state = 'thinking';
+    else if (talk.phase === 'listening') state = 'listening';
+    else state = 'idle';
+  } else if (state === 'idle' && (awaiting || busy)) {
     state = 'thinking';
   }
-  return { state, activeTool };
+  return { state, activeTool, talk };
 }
 
 const STATE_META = {
   idle: { label: 'Idle', color: '#4ade80' },
+  listening: { label: 'Listening', color: '#34d399' },
   sleeping: { label: 'Sleeping', color: '#818cf8' },
   thinking: { label: 'Thinking', color: '#60a5fa' },
   working: { label: 'Working', color: '#facc15' },
@@ -329,7 +351,7 @@ function FloatingAvatarOverlay() {
   const settings = useValue($settings);
   const ttsMuted = useValue($ttsMuted);
   const ttsPlaying = useValue($ttsPlaying);
-  const { state } = useEffectiveState();
+  const { state, talk } = useEffectiveState();
   const meta = STATE_META[state] || STATE_META.idle;
 
   const [hovered, setHovered] = useState(false);
@@ -541,7 +563,50 @@ function FloatingAvatarOverlay() {
         >
           {orbitUnlocked ? '🎥' : '✋'}
         </button>
-        {ttsPlaying && (
+        {talk.active ? (
+          <>
+            <button
+              type="button"
+              data-avatar-no-drag="1"
+              title={talk.muted ? 'Unmute mic (Talk to Hermes)' : 'Mute mic (Talk to Hermes)'}
+              onClick={() => activeTalkBridge?.toggleMute()}
+              style={{
+                ...overlayIconBtnStyle,
+                background: talk.muted ? 'rgba(248,113,113,0.24)' : 'rgba(52,211,153,0.24)',
+                color: talk.muted ? '#fca5a5' : '#6ee7b7',
+              }}
+            >
+              {talk.muted ? '🎙✕' : '🎙'}
+            </button>
+            <button
+              type="button"
+              data-avatar-no-drag="1"
+              title="End Talk to Hermes"
+              onClick={() => activeTalkBridge?.endTalk()}
+              style={{
+                ...overlayIconBtnStyle,
+                background: 'rgba(248,113,113,0.22)',
+                color: '#fca5a5',
+              }}
+            >
+              ■
+            </button>
+          </>
+        ) : talk.canStart ? (
+          <button
+            type="button"
+            data-avatar-no-drag="1"
+            title="Talk to Hermes (Voice Conversation)"
+            onClick={() => activeTalkBridge?.startTalk()}
+            style={{
+              ...overlayIconBtnStyle,
+              color: '#6ee7b7',
+            }}
+          >
+            🎙
+          </button>
+        ) : null}
+        {!talk.active && ttsPlaying && (
           <button
             type="button"
             data-avatar-no-drag="1"
@@ -552,15 +617,17 @@ function FloatingAvatarOverlay() {
             ■
           </button>
         )}
-        <button
-          type="button"
-          data-avatar-no-drag="1"
-          title={ttsMuted ? 'Unmute voice' : 'Mute voice'}
-          onClick={() => $ttsMuted.set(!ttsMuted)}
-          style={{ ...overlayIconBtnStyle, color: ttsMuted ? '#fca5a5' : '#e6e9f2' }}
-        >
-          {ttsMuted ? '🔇' : '🔊'}
-        </button>
+        {!talk.active && (
+          <button
+            type="button"
+            data-avatar-no-drag="1"
+            title={ttsMuted ? 'Unmute voice' : 'Mute voice'}
+            onClick={() => $ttsMuted.set(!ttsMuted)}
+            style={{ ...overlayIconBtnStyle, color: ttsMuted ? '#fca5a5' : '#e6e9f2' }}
+          >
+            {ttsMuted ? '🔇' : '🔊'}
+          </button>
+        )}
         <button
           type="button"
           data-avatar-no-drag="1"
@@ -589,6 +656,68 @@ function FloatingAvatarOverlay() {
           ✕
         </button>
       </div>
+
+      {/* Active Talk to Hermes live pill at bottom of floating avatar */}
+      {talk.active && (
+        <div
+          data-avatar-no-drag="1"
+          style={{
+            position: 'absolute',
+            bottom: 8,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '3px 9px',
+            borderRadius: 999,
+            background: 'rgba(17, 19, 24, 0.84)',
+            border: talk.speaking
+              ? '1px solid rgba(192, 132, 252, 0.55)'
+              : talk.muted
+                ? '1px solid rgba(248, 113, 113, 0.5)'
+                : '1px solid rgba(52, 211, 153, 0.5)',
+            backdropFilter: 'blur(10px)',
+            boxShadow: talk.speaking
+              ? '0 0 12px rgba(192, 132, 252, 0.35)'
+              : `0 0 ${Math.round(6 + talk.micLevel * 14)}px rgba(52, 211, 153, ${0.15 + talk.micLevel * 0.45})`,
+            fontSize: 10,
+            fontWeight: 600,
+            color: '#e6e9f2',
+            whiteSpace: 'nowrap',
+            zIndex: 5,
+          }}
+        >
+          <span
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: '50%',
+              background: talk.muted ? '#f87171' : meta.color,
+              flexShrink: 0,
+            }}
+          />
+          <span>{talk.muted ? 'Mic muted' : meta.label}</span>
+          <button
+            type="button"
+            data-avatar-no-drag="1"
+            title={talk.muted ? 'Unmute mic' : 'Mute mic'}
+            onClick={() => activeTalkBridge?.toggleMute()}
+            style={{ ...overlayIconBtnStyle, padding: '1px 3px', fontSize: 10 }}
+          >
+            {talk.muted ? '🔇' : '🎙'}
+          </button>
+          <button
+            type="button"
+            data-avatar-no-drag="1"
+            title="End Talk to Hermes"
+            onClick={() => activeTalkBridge?.endTalk()}
+            style={{ ...overlayIconBtnStyle, padding: '1px 4px', fontSize: 10, color: '#fca5a5' }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Resize handles: top-right (primary for bottom-left corner) & bottom-right */}
       <div
@@ -694,7 +823,7 @@ const overlayIconBtnStyle = {
 };
 
 function AvatarStatusChip() {
-  const { state, activeTool } = useEffectiveState();
+  const { state, activeTool, talk } = useEffectiveState();
   const settings = useValue($settings);
   const displayMode = settings.display_mode || 'pane';
   const isHidden = displayMode === 'hidden';
@@ -703,9 +832,11 @@ function AvatarStatusChip() {
   const shortTool = activeTool ? activeTool.replace(/^mcp__[^_]+__/, '') : '';
   const text = isHidden
     ? 'Avatar: Off'
-    : state === 'working' && shortTool
-      ? `Avatar: ${shortTool}`
-      : `Avatar: ${meta.label}`;
+    : talk.active
+      ? `Avatar: 🎙 ${talk.muted ? 'Muted' : meta.label}`
+      : state === 'working' && shortTool
+        ? `Avatar: ${shortTool}`
+        : `Avatar: ${meta.label}`;
 
   return (
     <>
@@ -776,7 +907,7 @@ function AvatarPane({ mode = 'pane', orbitUnlocked = true } = {}) {
   const fileInputRef = useRef(null);
   const saveTimerRef = useRef(null);
 
-  const { state: effectiveState, activeTool } = useEffectiveState();
+  const { state: effectiveState, activeTool, talk } = useEffectiveState();
   const settingsOpen = useValue($settingsOpen);
   const resetCamSeq = useValue($resetCamSeq);
   const exprOverride = useValue($exprOverride);
@@ -1097,12 +1228,12 @@ function AvatarPane({ mode = 'pane', orbitUnlocked = true } = {}) {
     };
   }, []);
 
-  // Sync TTS settings + mute into player
+  // Sync TTS settings + mute + Talk-to-Hermes handoff into player
   useEffect(() => {
     activeSettings = settings;
     const tts = ttsRef.current;
     if (!tts) return;
-    const autoOn = Boolean(settings.tts_enabled && settings.tts_auto_speak);
+    const autoOn = Boolean(settings.tts_enabled && settings.tts_auto_speak && !talk.active);
     tts.setEnabled(autoOn);
     tts.setMuted(ttsMuted);
     tts.setVolume(settings.tts_volume ?? 0.9);
@@ -1115,8 +1246,9 @@ function AvatarPane({ mode = 'pane', orbitUnlocked = true } = {}) {
       smoothing: settings.tts_lip_smoothing ?? 0.45,
       maxStack: settings.tts_lip_max_stack ?? 0.55,
     });
-    // When real TTS is active and unmuted, drive lips strictly from AnalyserNode
-    engineRef.current?.setMouthFallback(!autoOn || ttsMuted || !ttsReady);
+    // When real TTS (or tapped Talk-to-Hermes audio) is active, drive lips from AnalyserNode
+    const useFallback = talk.active ? !talk.hasAudioTap : (!autoOn || ttsMuted || !ttsReady);
+    engineRef.current?.setMouthFallback(useFallback);
     engineRef.current?.setAudioState({ muted: ttsMuted, volume: settings.tts_volume ?? 0.9 });
   }, [
     settings.tts_enabled,
@@ -1135,12 +1267,18 @@ function AvatarPane({ mode = 'pane', orbitUnlocked = true } = {}) {
     settings.emotion_duration_s,
     ttsMuted,
     ttsReady,
+    talk.active,
+    talk.hasAudioTap,
   ]);
 
-  // Sync live Hermes agent state + TTS playback state into engine
+  // Sync live Hermes agent state + Talk to Hermes + TTS playback state into engine
   useEffect(() => {
-    engineRef.current?.setAgentState(ttsPlaying ? 'speaking' : effectiveState);
-  }, [effectiveState, ttsPlaying]);
+    const nextState = talk.active
+      ? (talk.speaking ? 'speaking' : effectiveState)
+      : (ttsPlaying ? 'speaking' : effectiveState);
+    engineRef.current?.setAgentState(nextState);
+    engineRef.current?.setListeningLevel(talk.active && talk.phase === 'listening' ? talk.micLevel : 0);
+  }, [effectiveState, ttsPlaying, talk.active, talk.speaking, talk.phase, talk.micLevel]);
 
   useEffect(() => {
     if (speakTick > 0) engineRef.current?.pulseSpeak();
@@ -1283,7 +1421,62 @@ function AvatarPane({ mode = 'pane', orbitUnlocked = true } = {}) {
               ))}
             </select>
           )}
-          {ttsPlaying && (
+          {talk.active ? (
+            <>
+              <button
+                type="button"
+                title={talk.muted ? 'Unmute mic (Talk to Hermes)' : 'Mute mic (Talk to Hermes)'}
+                onClick={() => activeTalkBridge?.toggleMute()}
+                style={{
+                  background: talk.muted ? 'rgba(248, 113, 113, 0.22)' : 'rgba(52, 211, 153, 0.22)',
+                  color: talk.muted ? '#fca5a5' : '#6ee7b7',
+                  border: talk.muted
+                    ? '1px solid rgba(248, 113, 113, 0.48)'
+                    : '1px solid rgba(52, 211, 153, 0.48)',
+                  borderRadius: 6,
+                  padding: '3px 7px',
+                  fontSize: 11,
+                  cursor: 'pointer',
+                }}
+              >
+                {talk.muted ? '🎙✕' : '🎙'}
+              </button>
+              <button
+                type="button"
+                title="End Talk to Hermes"
+                onClick={() => activeTalkBridge?.endTalk()}
+                style={{
+                  background: 'rgba(248, 113, 113, 0.22)',
+                  color: '#fca5a5',
+                  border: '1px solid rgba(248, 113, 113, 0.5)',
+                  borderRadius: 6,
+                  padding: '3px 7px',
+                  fontSize: 11,
+                  cursor: 'pointer',
+                }}
+              >
+                End
+              </button>
+            </>
+          ) : talk.canStart ? (
+            <button
+              type="button"
+              title="Talk to Hermes (Voice Conversation)"
+              onClick={() => activeTalkBridge?.startTalk()}
+              style={{
+                background: 'rgba(52, 211, 153, 0.16)',
+                color: '#6ee7b7',
+                border: '1px solid rgba(52, 211, 153, 0.38)',
+                borderRadius: 6,
+                padding: '3px 7px',
+                fontSize: 11,
+                cursor: 'pointer',
+              }}
+            >
+              🎙 Talk
+            </button>
+          ) : null}
+          {!talk.active && ttsPlaying && (
             <button
               type="button"
               title="Stop speaking"
@@ -1301,26 +1494,28 @@ function AvatarPane({ mode = 'pane', orbitUnlocked = true } = {}) {
               ■
             </button>
           )}
-          <button
-            type="button"
-            title={ttsMuted ? 'Unmute voice' : 'Mute voice'}
-            onClick={() => $ttsMuted.set(!ttsMuted)}
-            style={{
-              background: ttsMuted
-                ? 'rgba(248, 113, 113, 0.2)'
-                : 'rgba(17, 19, 24, 0.82)',
-              color: ttsMuted ? '#fca5a5' : '#e6e9f2',
-              border: ttsMuted
-                ? '1px solid rgba(248, 113, 113, 0.45)'
-                : '1px solid rgba(255,255,255,0.12)',
-              borderRadius: 6,
-              padding: '3px 7px',
-              fontSize: 12,
-              cursor: 'pointer',
-            }}
-          >
-            {ttsMuted ? '🔇' : '🔊'}
-          </button>
+          {!talk.active && (
+            <button
+              type="button"
+              title={ttsMuted ? 'Unmute voice' : 'Mute voice'}
+              onClick={() => $ttsMuted.set(!ttsMuted)}
+              style={{
+                background: ttsMuted
+                  ? 'rgba(248, 113, 113, 0.2)'
+                  : 'rgba(17, 19, 24, 0.82)',
+                color: ttsMuted ? '#fca5a5' : '#e6e9f2',
+                border: ttsMuted
+                  ? '1px solid rgba(248, 113, 113, 0.45)'
+                  : '1px solid rgba(255,255,255,0.12)',
+                borderRadius: 6,
+                padding: '3px 7px',
+                fontSize: 12,
+                cursor: 'pointer',
+              }}
+            >
+              {ttsMuted ? '🔇' : '🔊'}
+            </button>
+          )}
           <button
             type="button"
             title="Customize avatar"
@@ -1591,18 +1786,24 @@ function AvatarPane({ mode = 'pane', orbitUnlocked = true } = {}) {
             </button>
           </div>
 
-          {/* Voice / Pocket TTS */}
+          {/* Voice / TTS */}
           <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <strong style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                 <span style={{ width: 6, height: 6, borderRadius: '50%', background: ttsReady ? '#4ade80' : '#facc15' }} />
-                Voice (Pocket TTS)
+                Voice ({String(settings.tts_voice || '').startsWith('edge:') ? 'Edge TTS' : 'Pocket TTS'})
               </strong>
               <button
                 type="button"
                 onClick={() => {
                   $ttsMuted.set(false);
-                  ttsRef.current?.speakText('Hello! Hermes Avatar voice and lip sync are online.');
+                  const v = String(settings.tts_voice || '');
+                  const sample = v.startsWith('edge:tr-')
+                    ? 'Merhaba! Hermes Avatar ses ve dudak senkronizasyonu hazır.'
+                    : v.startsWith('edge:')
+                      ? 'Merhaba! Hermes Avatar voice and lip sync are online.'
+                      : 'Hello! Hermes Avatar voice and lip sync are online.';
+                  ttsRef.current?.speakText(sample);
                 }}
                 style={miniBtnStyle}
               >
@@ -1616,9 +1817,25 @@ function AvatarPane({ mode = 'pane', orbitUnlocked = true } = {}) {
                 onChange={(e) => patchSettings({ tts_voice: e.target.value })}
                 style={selectStyle}
               >
-                {ttsVoices.map((v) => (
-                  <option key={v} value={v}>{v}</option>
-                ))}
+                {ttsVoices.some((v) => v.startsWith('edge:')) && (
+                  <optgroup label="Edge TTS (TR / Multilingual)">
+                    {ttsVoices.filter((v) => v.startsWith('edge:')).map((v) => (
+                      <option key={v} value={v}>{v}</option>
+                    ))}
+                  </optgroup>
+                )}
+                {ttsVoices.some((v) => v.startsWith('custom:')) && (
+                  <optgroup label="Custom">
+                    {ttsVoices.filter((v) => v.startsWith('custom:')).map((v) => (
+                      <option key={v} value={v}>{v}</option>
+                    ))}
+                  </optgroup>
+                )}
+                <optgroup label="Pocket TTS (EN)">
+                  {ttsVoices.filter((v) => !v.startsWith('edge:') && !v.startsWith('custom:')).map((v) => (
+                    <option key={v} value={v}>{v}</option>
+                  ))}
+                </optgroup>
               </select>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
@@ -1924,12 +2141,35 @@ export default {
     }
     const activeTools = new Set();
 
+    // Unified Talk-to-Hermes bridge: mirror voice call state, prevent double TTS,
+    // and drive real-time VRM lip-sync from Talk-to-Hermes audio.
+    activeTalkBridge = createTalkBridge({
+      onStateChange: (next, prev) => {
+        $talkState.set(next);
+        if (next.active && !prev.active) {
+          activeTtsPlayer?.stop();
+        }
+      },
+      onLipSync: (levels) => {
+        if (!$ttsPlaying.get()) {
+          activeEngine?.setLipSync(levels);
+        }
+      },
+      getLipConfig: () => ({
+        gate: activeSettings.tts_lip_gate ?? 0.095,
+        smoothing: activeSettings.tts_lip_smoothing ?? 0.45,
+        maxStack: activeSettings.tts_lip_max_stack ?? 0.55,
+      }),
+    });
+
     ctx.onEvent('message.start', () => {
       hadMessageDeltas = false;
       replyTextBuf = '';
       earlyClassified = false;
       classifyGen += 1;
-      activeTtsPlayer?.startMessage();
+      if (!$talkState.get().active) {
+        activeTtsPlayer?.startMessage();
+      }
       $agentState.set('speaking');
       $speakTick.set($speakTick.get() + 1);
     });
@@ -1939,7 +2179,7 @@ export default {
         hadMessageDeltas = true;
         replyTextBuf += chunk;
         const mode = activeSettings.tts_speech_mode || 'smart';
-        if (mode === 'full') {
+        if (mode === 'full' && !$talkState.get().active) {
           activeTtsPlayer?.pushDelta(chunk);
         }
         const inline = parseInlineMoodTag(chunk);
@@ -1956,15 +2196,16 @@ export default {
     });
     ctx.onEvent('message.complete', ({ payload } = {}) => {
       const mode = activeSettings.tts_speech_mode || 'smart';
+      const talkActive = Boolean($talkState.get().active);
       if (!hadMessageDeltas) {
         const full = extractPayloadText(payload);
         if (full) {
           replyTextBuf += full;
-          if (mode === 'full') activeTtsPlayer?.pushDelta(full);
+          if (mode === 'full' && !talkActive) activeTtsPlayer?.pushDelta(full);
         }
       }
       if (mode === 'full') {
-        activeTtsPlayer?.flush();
+        if (!talkActive) activeTtsPlayer?.flush();
         if (replyTextBuf.trim().length >= 4) {
           runAutoEmotion(replyTextBuf);
         }
@@ -2060,8 +2301,7 @@ export default {
         const buf = await file.arrayBuffer();
         await ctx.rest('/animations/upload', {
           method: 'POST',
-          file: {
-            field: 'file',
+          upload: {
             filename: file.name,
             contentType: 'application/octet-stream',
             bytes: new Uint8Array(buf),
@@ -2100,8 +2340,7 @@ export default {
         const buf = await file.arrayBuffer();
         const res = await ctx.rest('/voices/upload', {
           method: 'POST',
-          file: {
-            field: 'file',
+          upload: {
             filename: file.name,
             contentType: file.name.toLowerCase().endsWith('.wav') ? 'audio/wav' : 'application/octet-stream',
             bytes: new Uint8Array(buf),
@@ -2115,7 +2354,11 @@ export default {
         return res;
       },
       deleteCustomVoice: async (filename) => {
+        if (!filename) return;
         await ctx.rest(`/voices/${encodeURIComponent(filename)}`, { method: 'DELETE', timeoutMs: 8000 });
+        if ($settings.get().tts_voice === `custom:${filename}`) {
+          patchSharedSettings({ tts_voice: 'azelma' });
+        }
         const st = await ctx.rest('/tts/status', { timeoutMs: 8000 });
         if (Array.isArray(st?.voices)) $ttsVoices.set(st.voices);
         if (Array.isArray(st?.custom_voices)) $customVoices.set(st.custom_voices);
@@ -2240,6 +2483,16 @@ export default {
         },
       },
       {
+        id: 'toggle-talk',
+        area: PALETTE_AREA,
+        data: {
+          id: 'hermes-avatar.toggle-talk',
+          label: 'Avatar: Toggle Talk to Hermes (Voice Conversation)',
+          keywords: ['avatar', 'talk', 'voice', 'mic', 'conversation', 'hermes'],
+          run: () => activeTalkBridge?.toggleTalk(),
+        },
+      },
+      {
         id: 'reset-overlay-pos',
         area: PALETTE_AREA,
         data: {
@@ -2252,6 +2505,11 @@ export default {
     ]);
 
     ctx.onDispose(() => {
+      if (activeTalkBridge) {
+        activeTalkBridge.dispose();
+        activeTalkBridge = null;
+      }
+      $talkState.set({ ...IDLE_TALK_STATE });
       if (disposePane) {
         disposePane();
         disposePane = null;

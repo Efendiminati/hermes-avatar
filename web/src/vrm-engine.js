@@ -110,7 +110,8 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
   let reactionExpr = null;
   let reactionIntensity = 0.9;
   let reactionUntil = 0;
-  let agentState = 'idle'; // idle | thinking | working | speaking
+  let agentState = 'idle'; // idle | listening | thinking | working | speaking
+  let listeningLevel = 0;
   let speakPulse = 0;
   let lipAa = 0;
   let lipIh = 0;
@@ -606,6 +607,12 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
         neckZ += -0.03 * k;
         spineX += 0.05 * k;
       }
+    } else if (agentState === 'listening') {
+      const pulse = Math.min(1, Math.max(0, listeningLevel));
+      neckZ += -0.068 - pulse * 0.035;
+      neckY += Math.sin(t * 1.15) * 0.025;
+      headX += -0.022 + Math.sin(t * 2.5) * (0.012 + pulse * 0.026);
+      spineX += -0.018 - pulse * 0.014;
     } else if (agentState === 'thinking') {
       neckZ += 0.085;
       neckY += 0.05 + Math.sin(t * 1.1) * 0.03;
@@ -709,7 +716,10 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
     } else {
       reactionExpr = null;
       if (manualExpr === 'neutral') {
-        if (agentState === 'working') {
+        if (agentState === 'listening') {
+          activeExpr = 'happy';
+          activeGoal = 0.14 + Math.min(1, Math.max(0, listeningLevel)) * 0.14;
+        } else if (agentState === 'working') {
           activeExpr = 'surprised';
           activeGoal = 0.16;
         } else if (agentState === 'thinking') {
@@ -968,6 +978,9 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
       if (agentState !== 'idle') wakeUp();
       else if (prev !== 'idle') idleElapsed = 0;
       if (agentState === 'speaking') speakPulse = 1;
+    },
+    setListeningLevel(level) {
+      listeningLevel = Math.max(0, Math.min(1, Number(level) || 0));
     },
     setAudioState({ muted, volume } = {}) {
       if (muted !== undefined) {

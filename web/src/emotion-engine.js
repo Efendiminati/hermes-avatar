@@ -119,6 +119,7 @@ const SUMMARIZE_SYSTEM =
   'Respond with JSON only: {"speech": "...", "emotion": "neutral|happy|relaxed|surprised|sad|angry", "intensity": 0.3..1.0}. ' +
   'Default emotion to neutral for normal status, technical, or polite replies — only pick non-neutral when strongly expressed. ' +
   'Rules for speech: 1 to 2 short, natural conversational sentences in first person as the assistant. ' +
+  'Always write speech in the exact same language as the input reply (Turkish stays Turkish, English stays English). ' +
   'Summarize the main answer or outcome clearly. NEVER read file paths, code, flags, URLs, markdown, arrows, or long bullet lists. ' +
   'Keep it under 35 words.';
 

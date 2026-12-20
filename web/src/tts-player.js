@@ -33,6 +33,44 @@ function base64ToArrayBuffer(b64) {
   return bytes.buffer;
 }
 
+function audioBufferToWav(buffer) {
+  const numChannels = Math.min(2, buffer.numberOfChannels || 1);
+  const sampleRate = buffer.sampleRate;
+  const length = buffer.length;
+  const bytesPerSample = 2;
+  const blockAlign = numChannels * bytesPerSample;
+  const dataSize = length * blockAlign;
+  const out = new ArrayBuffer(44 + dataSize);
+  const dv = new DataView(out);
+  const writeStr = (off, s) => {
+    for (let i = 0; i < s.length; i += 1) dv.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  dv.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  dv.setUint32(16, 16, true);
+  dv.setUint16(20, 1, true);
+  dv.setUint16(22, numChannels, true);
+  dv.setUint32(24, sampleRate, true);
+  dv.setUint32(28, sampleRate * blockAlign, true);
+  dv.setUint16(32, blockAlign, true);
+  dv.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  dv.setUint32(40, dataSize, true);
+  const channels = [];
+  for (let c = 0; c < numChannels; c += 1) channels.push(buffer.getChannelData(c));
+  let off = 44;
+  for (let i = 0; i < length; i += 1) {
+    for (let c = 0; c < numChannels; c += 1) {
+      const s = Math.max(-1, Math.min(1, channels[c][i]));
+      dv.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      off += 2;
+    }
+  }
+  return out;
+}
+
 function patchWavSampleRate(arrayBuffer, pitchRatio) {
   if (!arrayBuffer || arrayBuffer.byteLength < 44) return null;
   const copy = arrayBuffer.slice(0);
@@ -108,6 +146,7 @@ export function createTtsPlayer({
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return null;
     audioCtx = new Ctx();
+    audioCtx.__hermesAvatarOwn = true;
     gainNode = audioCtx.createGain();
     gainNode.gain.value = muted ? 0 : volume;
     analyser = audioCtx.createAnalyser();
@@ -249,18 +288,18 @@ export function createTtsPlayer({
     });
   }
 
-  function playWithMediaElement(ab, gen) {
+  function playWithMediaElement(ab, gen, mime = 'audio/wav') {
     const ctx = ensureAudio();
     const el = ensureMediaEl(ctx);
     if (!el) return Promise.resolve(false);
 
     const needPitch = Math.abs(pitch) > 0.05;
-    let wavBuf = ab;
+    let mediaBuf = ab;
     let actualRatio = 1.0;
     if (needPitch) {
       const patched = patchWavSampleRate(ab, Math.pow(2, pitch / 12));
       if (!patched) return Promise.resolve(false);
-      wavBuf = patched.buffer;
+      mediaBuf = patched.buffer;
       actualRatio = patched.actualRatio;
     }
 
@@ -270,7 +309,7 @@ export function createTtsPlayer({
         return;
       }
       releaseBlobUrl();
-      const blob = new Blob([wavBuf], { type: 'audio/wav' });
+      const blob = new Blob([mediaBuf], { type: mime || 'audio/wav' });
       const url = URL.createObjectURL(blob);
       currentBlobUrl = url;
       currentPitchRatio = actualRatio;
@@ -335,13 +374,26 @@ export function createTtsPlayer({
         if (!ctx) continue;
         try {
           const ab = res.arrayBuffer || base64ToArrayBuffer(res.audio_b64);
+          const mime = res.mime || 'audio/wav';
           const useTransform = Math.abs(speed - 1.0) > 0.005 || Math.abs(pitch) > 0.05;
+          const needPitch = Math.abs(pitch) > 0.05;
+          let decoded = null;
           if (useTransform) {
-            const ok = await playWithMediaElement(ab, myGen);
+            let mediaBuf = ab;
+            let mediaMime = mime;
+            if (needPitch && mime !== 'audio/wav') {
+              decoded = await ctx.decodeAudioData(ab.slice(0));
+              if (disposed || myGen !== generation) break;
+              mediaBuf = audioBufferToWav(decoded);
+              mediaMime = 'audio/wav';
+            }
+            const ok = await playWithMediaElement(mediaBuf, myGen, mediaMime);
             if (ok || disposed || myGen !== generation) continue;
           }
-          const decoded = await ctx.decodeAudioData(ab.slice(0));
-          if (disposed || myGen !== generation) break;
+          if (!decoded) {
+            decoded = await ctx.decodeAudioData(ab.slice(0));
+            if (disposed || myGen !== generation) break;
+          }
           await playAudioBuffer(decoded, myGen, useTransform);
         } catch (err) {
           onError?.(err);

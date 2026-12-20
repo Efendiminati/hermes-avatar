@@ -176,7 +176,7 @@ export function AvatarSettingsPage({ atoms, actions }) {
               border: '1px solid rgba(255,255,255,0.08)',
             }}
           >
-            Pocket TTS: {ttsReady ? 'Online' : 'Offline'}
+            {String(settings.tts_voice || '').startsWith('edge:') ? 'Edge TTS' : 'Pocket TTS'}: {ttsReady ? 'Online' : 'Offline'}
           </span>
           {!ttsReady && (
             <button type="button" style={btnStyle} disabled={ttsStarting} onClick={handleStartTts}>
@@ -849,9 +849,25 @@ export function AvatarSettingsPage({ atoms, actions }) {
                 onChange={(e) => actions.patchSettings({ tts_voice: e.target.value })}
                 style={inputStyle}
               >
-                {ttsVoices.map((v) => (
-                  <option key={v} value={v}>{v}</option>
-                ))}
+                {ttsVoices.some((v) => v.startsWith('edge:')) && (
+                  <optgroup label="Edge TTS (TR / Multilingual)">
+                    {ttsVoices.filter((v) => v.startsWith('edge:')).map((v) => (
+                      <option key={v} value={v}>{v}</option>
+                    ))}
+                  </optgroup>
+                )}
+                {ttsVoices.some((v) => v.startsWith('custom:')) && (
+                  <optgroup label="Custom">
+                    {ttsVoices.filter((v) => v.startsWith('custom:')).map((v) => (
+                      <option key={v} value={v}>{v}</option>
+                    ))}
+                  </optgroup>
+                )}
+                <optgroup label="Pocket TTS (EN)">
+                  {ttsVoices.filter((v) => !v.startsWith('edge:') && !v.startsWith('custom:')).map((v) => (
+                    <option key={v} value={v}>{v}</option>
+                  ))}
+                </optgroup>
               </select>
               <button type="button" style={btnStyle} onClick={() => voiceFileRef.current?.click()}>
                 Clone .wav
@@ -880,7 +896,7 @@ export function AvatarSettingsPage({ atoms, actions }) {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               {customVoices.map((cv) => (
                 <div
-                  key={cv.filename}
+                  key={cv.name}
                   style={{
                     display: 'flex',
                     justifyContent: 'space-between',
@@ -892,12 +908,12 @@ export function AvatarSettingsPage({ atoms, actions }) {
                     fontSize: 11,
                   }}
                 >
-                  <span>{cv.id} <span style={{ color: 'var(--muted-foreground, #9ca3af)' }}>({cv.filename})</span></span>
+                  <span>{cv.id} <span style={{ color: 'var(--muted-foreground, #9ca3af)' }}>({cv.name})</span></span>
                   <div style={{ display: 'flex', gap: 4 }}>
                     <button type="button" style={btnStyle} onClick={() => actions.patchSettings({ tts_voice: cv.id })}>
                       Use
                     </button>
-                    <button type="button" style={btnStyle} onClick={() => actions.deleteCustomVoice?.(cv.filename)}>
+                    <button type="button" style={btnStyle} onClick={() => actions.deleteCustomVoice?.(cv.name)}>
                       ×
                     </button>
                   </div>
