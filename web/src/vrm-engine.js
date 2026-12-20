@@ -157,6 +157,10 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
     idleElapsed = 0;
     forcedSleep = false;
     snoreSynth.stop();
+    // Deeply asleep -> stretch + yawn on the way up (a gesture started right after overrides it)
+    if (sleepWeight > 0.6 && !activeGesture && !currentAction) {
+      activeGesture = { name: 'wake', startedAt: performance.now(), durationMs: 1900 };
+    }
     if (isSleeping) setSleepingFlag(false);
   }
 
@@ -556,96 +560,362 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
     }
   }
 
+  // --- Procedural motion system ----------------------------------------------
+  // Every agent state has a blend weight eased toward 0/1, so switching states
+  // flows instead of snapping. Pose = relaxed base + organic idle layer +
+  // weighted state layers, then reactions/gaze/gestures, then the sleep pose
+  // blended over everything by sleepWeight.
+  // Forward bend signs for the normalized rig (avatar faces +Z).
+  const ARM_FWD = -1; // upperArm.rotation.x that swings the arm forward
+  const L_ELBOW = -1; // leftLowerArm.rotation.y that bends the forearm forward
+  const R_ELBOW = 1; // rightLowerArm.rotation.y that bends the forearm forward
+  const L_INWARD = -1; // leftUpperArm.rotation.y that twists a bent forearm across the body
+  const R_INWARD = 1; // rightUpperArm.rotation.y, same
+  const PRONATE = 1.3; // lowerArm.rotation.x (YZX order) turning a forward forearm palm-down, both sides
+  // hand.rotation.z flexes the fingers down: +z right hand, -z left hand
+  const POSE_KEYS = [
+    'spineX', 'spineY', 'spineZ', 'chestX', 'chestY', 'chestZ',
+    'neckX', 'neckY', 'neckZ', 'headX', 'headY', 'headZ',
+    'lShZ', 'rShZ', 'lUpX', 'lUpY', 'lUpZ', 'rUpX', 'rUpY', 'rUpZ',
+    'lLoX', 'lLoY', 'lLoZ', 'rLoX', 'rLoY', 'rLoZ', 'lHandX', 'lHandZ', 'rHandX', 'rHandZ',
+  ];
+  const IDLE_ACTIONS = ['glance', 'tilt', 'stretch', 'shift', 'hands', 'look_around'];
+  const smooth01 = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+  const envelope = (age, dur, fadeIn, fadeOut) =>
+    Math.min(smooth01(age / fadeIn), smooth01((dur - age) / fadeOut));
+  // Layered incommensurate sines: cheap organic noise in about [-1, 1]
+  const wob = (t, s) =>
+    Math.sin(t * 0.71 + s) * 0.5 + Math.sin(t * 1.33 + s * 2.1) * 0.3 + Math.sin(t * 2.17 + s * 3.7) * 0.2;
+
+  const stateW = { idle: 1, listening: 0, thinking: 0, working: 0, speaking: 0 };
+  let idleAction = null; // { name, age, dur, side }
+  let idleActionW = 0;
+  let idleActionTimer = 5 + Math.random() * 5;
+  let thinkSide = 1;
+  let thinkSideW = 1;
+  let thinkSwapTimer = 4;
+  let workGlance = null; // { age, dur }
+  let workGlanceW = 0;
+  let workGlanceTimer = 3.5;
+  let sleepJerk = 0;
+  let sleepJerkPeriod = 10;
+  let sleepJerkTimer = 10;
+  let gestureEnv = 0;
+
+  function updateMotion(dt) {
+    const k = Math.min(1, dt * 3.2);
+    for (const s of Object.keys(stateW)) {
+      stateW[s] += ((agentState === s ? 1 : 0) - stateW[s]) * k;
+    }
+
+    // Idle fidgets: one small action every 7-15 s while nothing else is going on
+    const reactionActive = Boolean(reactionExpr && performance.now() < reactionUntil);
+    const calm =
+      agentState === 'idle' && !activeGesture && !reactionActive && sleepWeight < 0.05 && settings.idle_sway;
+    if (idleAction) {
+      idleAction.age += dt;
+      const env = envelope(idleAction.age, idleAction.dur, 0.45, 0.6);
+      idleActionW = calm ? env : Math.max(0, idleActionW - dt * 3);
+      if (idleAction.age >= idleAction.dur || (!calm && idleActionW <= 0)) {
+        idleAction = null;
+        idleActionW = 0;
+        idleActionTimer = 7 + Math.random() * 8;
+      }
+    } else if (calm) {
+      idleActionTimer -= dt;
+      if (idleActionTimer <= 0) {
+        const name = IDLE_ACTIONS[Math.floor(Math.random() * IDLE_ACTIONS.length)];
+        const dur = name === 'look_around' ? 3.4 : name === 'stretch' ? 2.8 : 2.2 + Math.random() * 0.8;
+        idleAction = { name, age: 0, dur, side: Math.random() < 0.5 ? -1 : 1 };
+      }
+    }
+
+    // Thinking: switch the pondering side now and then
+    thinkSwapTimer -= dt;
+    if (thinkSwapTimer <= 0) {
+      thinkSide *= -1;
+      thinkSwapTimer = 4 + Math.random() * 3;
+    }
+    thinkSideW += (thinkSide - thinkSideW) * Math.min(1, dt * 1.1);
+
+    // Working: glance up from the "keyboard" every few seconds
+    if (workGlance) {
+      workGlance.age += dt;
+      workGlanceW = envelope(workGlance.age, workGlance.dur, 0.25, 0.35);
+      if (workGlance.age >= workGlance.dur) {
+        workGlance = null;
+        workGlanceW = 0;
+      }
+    } else if (stateW.working > 0.5) {
+      workGlanceTimer -= dt;
+      if (workGlanceTimer <= 0) {
+        workGlance = { age: 0, dur: 1.1 + Math.random() * 0.6 };
+        workGlanceTimer = 3.5 + Math.random() * 4;
+      }
+    }
+
+    // Sleep: head sinks slowly, then a small nodding-off jerk resets it
+    sleepJerk = Math.max(0, sleepJerk - dt * 2.2);
+    if (isSleeping) {
+      sleepJerkTimer -= dt;
+      if (sleepJerkTimer <= 0) {
+        sleepJerk = 1;
+        sleepJerkPeriod = 9 + Math.random() * 7;
+        sleepJerkTimer = sleepJerkPeriod;
+      }
+    } else {
+      sleepJerkTimer = sleepJerkPeriod;
+    }
+  }
+
   function applyPose(vrm, t) {
     const h = vrm.humanoid;
     if (!h) return;
+    const bone = (n) => h.getNormalizedBoneNode(n);
 
-    const lUpper = h.getNormalizedBoneNode('leftUpperArm');
-    const rUpper = h.getNormalizedBoneNode('rightUpperArm');
-    const lLower = h.getNormalizedBoneNode('leftLowerArm');
-    const rLower = h.getNormalizedBoneNode('rightLowerArm');
-    const spine = h.getNormalizedBoneNode('spine');
-    const chest = h.getNormalizedBoneNode('chest');
-    const neck = h.getNormalizedBoneNode('neck');
-    const head = h.getNormalizedBoneNode('head');
+    const awake = 1 - sleepWeight;
+    const swayOn = settings.idle_sway ? 1 : 0;
+    const armsOn = settings.relaxed_arms ? 1 : 0;
+    const breath = settings.idle_breathing ? Math.sin(t * 1.7) : 0;
+    const P = {};
+    for (const key of POSE_KEYS) P[key] = 0;
+    const mix = (key, target, w) => {
+      P[key] += (target - P[key]) * w;
+    };
 
-    const awakeFactor = 1 - sleepWeight;
-    const awakeBreath = settings.idle_breathing ? Math.sin(t * 1.7) : 0;
-    const sleepBreath = Math.sin(t * 1.15);
-    const breath = awakeBreath * awakeFactor + sleepBreath * 1.75 * sleepWeight;
-    const sway = (settings.idle_sway ? Math.sin(t * 0.65) : 0) * awakeFactor;
+    // Relaxed base: arms close to the body, elbows softly bent forward
+    P.lUpZ = -1.24 * armsOn;
+    P.rUpZ = 1.24 * armsOn;
+    P.lUpX = 0.04 * ARM_FWD * armsOn;
+    P.rUpX = 0.04 * ARM_FWD * armsOn;
+    P.lLoY = 0.22 * L_ELBOW * armsOn;
+    P.rLoY = 0.22 * R_ELBOW * armsOn;
 
-    // State-driven procedural posture offsets
-    let neckY = sway * 0.045;
-    let neckZ = (settings.idle_sway ? Math.sin(t * 0.45) * 0.02 : 0) * awakeFactor;
-    let headX = (settings.idle_sway ? Math.sin(t * 0.9) * 0.018 : 0) * awakeFactor;
-    let spineX = breath * 0.014;
+    // Organic idle layer: breathing through chest and shoulders, weight shift, drift
+    P.chestX += breath * 0.02;
+    P.spineX += breath * 0.01;
+    P.lShZ += breath * 0.014;
+    P.rShZ -= breath * 0.014;
+    P.lUpZ += breath * 0.012 * armsOn;
+    P.rUpZ -= breath * 0.012 * armsOn;
+    const shift = wob(t * 0.32, 1) * swayOn;
+    P.spineZ += shift * 0.028;
+    P.chestZ -= shift * 0.012;
+    P.neckZ -= shift * 0.016;
+    P.spineY += wob(t * 0.21, 9) * 0.03 * swayOn;
+    P.neckY += wob(t * 0.27, 4) * 0.05 * swayOn;
+    P.headX += wob(t * 0.31, 7) * 0.022 * swayOn;
+    P.lUpX += wob(t * 0.4, 2) * 0.025 * swayOn * armsOn;
+    P.rUpX += wob(t * 0.4, 5) * 0.025 * swayOn * armsOn;
 
-    // Sleep posture: head droop, gentle side tilt, slumped shoulders, slow breathing bob
-    if (sleepWeight > 0.001) {
-      headX += (0.24 + Math.sin(t * 1.15 - 0.55) * 0.032) * sleepWeight;
-      neckZ += (0.14 + Math.sin(t * 0.57) * 0.018) * sleepWeight;
-      spineX += 0.055 * sleepWeight;
+    // Idle fidget actions
+    const wIdle = stateW.idle * idleActionW;
+    if (idleAction && wIdle > 0.001) {
+      const a = idleAction;
+      const s = a.side;
+      if (a.name === 'glance') {
+        P.neckY += 0.4 * s * wIdle;
+        P.headX += -0.04 * wIdle;
+      } else if (a.name === 'tilt') {
+        P.neckZ += 0.19 * s * wIdle;
+        P.headZ += 0.08 * s * wIdle;
+        P.headX += -0.05 * wIdle;
+      } else if (a.name === 'stretch') {
+        mix('lUpZ', -0.95, wIdle);
+        mix('rUpZ', 0.95, wIdle);
+        P.lUpX += -0.3 * ARM_FWD * wIdle;
+        P.rUpX += -0.3 * ARM_FWD * wIdle;
+        P.chestX += -0.09 * wIdle;
+        P.spineX += -0.04 * wIdle;
+        P.headX += -0.14 * wIdle;
+        P.lShZ += 0.08 * wIdle;
+        P.rShZ -= 0.08 * wIdle;
+      } else if (a.name === 'shift') {
+        P.spineZ += 0.07 * s * wIdle;
+        P.chestZ += -0.03 * s * wIdle;
+        P.neckZ += -0.05 * s * wIdle;
+      } else if (a.name === 'hands') {
+        mix('lUpX', 0.3 * ARM_FWD, wIdle);
+        mix('rUpX', 0.3 * ARM_FWD, wIdle);
+        mix('lUpY', 0.3 * L_INWARD, wIdle);
+        mix('rUpY', 0.3 * R_INWARD, wIdle);
+        mix('lLoY', 1.5 * L_ELBOW, wIdle);
+        mix('rLoY', 1.5 * R_ELBOW, wIdle);
+        mix('lLoX', PRONATE, wIdle);
+        mix('rLoX', PRONATE, wIdle);
+        // Checking her nails: fingers flex up and down
+        P.lHandZ += (0.35 + Math.sin(t * 2.6) * 0.15) * wIdle;
+        P.rHandZ += (-0.35 - Math.sin(t * 2.6 + 1.2) * 0.15) * wIdle;
+        P.headX += 0.3 * wIdle;
+        P.neckY += 0.08 * s * wIdle;
+      } else if (a.name === 'look_around') {
+        P.neckY += Math.sin(a.age * 1.9) * 0.36 * s * wIdle;
+        P.headX += (-0.04 + Math.sin(a.age * 1.3) * 0.04) * wIdle;
+      }
     }
 
+    // Listening: lean in, head tilted toward the speaker, hands loosely together
+    const wL = stateW.listening;
+    if (wL > 0.001) {
+      const pulse = Math.min(1, Math.max(0, listeningLevel));
+      P.neckZ += (-0.068 - pulse * 0.035) * wL;
+      P.neckY += Math.sin(t * 1.15) * 0.025 * wL;
+      P.headX += (-0.022 + Math.sin(t * 2.5) * (0.012 + pulse * 0.026)) * wL;
+      P.spineX += (-0.018 - pulse * 0.014) * wL;
+      if (armsOn) {
+        mix('lUpZ', -1.32, wL);
+        mix('rUpZ', 1.32, wL);
+        mix('lUpX', 0.22 * ARM_FWD, wL);
+        mix('rUpX', 0.22 * ARM_FWD, wL);
+        mix('lUpY', 0.55 * L_INWARD, wL);
+        mix('rUpY', 0.55 * R_INWARD, wL);
+        mix('lLoY', 1.05 * L_ELBOW, wL);
+        mix('rLoY', 1.05 * R_ELBOW, wL);
+      }
+    }
+
+    // Thinking: hand on chin, other arm folded under it, eyes up, slow side swaps
+    const wT = stateW.thinking;
+    if (wT > 0.001) {
+      const side = thinkSideW;
+      P.neckZ += 0.11 * side * wT;
+      P.neckY += (0.1 * side + Math.sin(t * 0.8) * 0.025) * wT;
+      P.headX += (-0.1 + Math.sin(t * 1.1) * 0.015) * wT;
+      P.spineX += 0.015 * wT;
+      P.spineZ += -0.025 * side * wT;
+      if (armsOn) {
+        mix('rUpZ', 1.2, wT);
+        mix('rUpX', 0.42 * ARM_FWD, wT);
+        mix('rUpY', 0.6 * R_INWARD, wT);
+        mix('rLoY', 2.3 * R_ELBOW, wT);
+        mix('rHandZ', -0.5, wT);
+        // Pondering chin tap in short bursts
+        P.rHandZ += Math.sin(t * 7.5) * 0.08 * Math.max(0, Math.sin(t * 0.9)) * wT;
+        mix('lUpZ', -1.28, wT);
+        mix('lUpX', 0.12 * ARM_FWD, wT);
+        mix('lUpY', 0.75 * L_INWARD, wT);
+        mix('lLoY', 1.45 * L_ELBOW, wT);
+      }
+    }
+
+    // Working ("terminal"): typing pose, eyes down scanning lines, glancing up
+    const wW = stateW.working;
+    if (wW > 0.001) {
+      const p = (t * 0.42) % 1;
+      const scan = p < 0.84 ? p / 0.84 - 0.5 : 0.5 - (p - 0.84) / 0.16;
+      const g = workGlanceW;
+      P.headX += (0.26 - 0.32 * g) * wW;
+      P.neckY += scan * 0.13 * (1 - g) * wW;
+      P.spineX += 0.05 * wW;
+      if (armsOn) {
+        mix('lUpZ', -1.3, wW);
+        mix('rUpZ', 1.3, wW);
+        mix('lUpX', 0.35 * ARM_FWD, wW);
+        mix('rUpX', 0.35 * ARM_FWD, wW);
+        mix('lUpY', 0.35 * L_INWARD, wW);
+        mix('rUpY', 0.35 * R_INWARD, wW);
+        mix('lLoY', 1.35 * L_ELBOW, wW);
+        mix('rLoY', 1.35 * R_ELBOW, wW);
+        mix('lLoX', PRONATE, wW);
+        mix('rLoX', PRONATE, wW);
+        // Key taps: sharp finger-down pulses in bursts, hands out of phase
+        const typing = 1 - g * 0.85;
+        const tapL = Math.pow(Math.max(0, Math.sin(t * 13)), 3) * Math.max(0, Math.sin(t * 1.7));
+        const tapR = Math.pow(Math.max(0, Math.sin(t * 15 + 1)), 3) * Math.max(0, Math.sin(t * 1.7 + 2.2));
+        P.lHandZ += (0.08 - tapL * 0.22) * typing * wW;
+        P.rHandZ += (-0.08 + tapR * 0.22) * typing * wW;
+        P.lUpY += Math.sin(t * 0.9) * 0.05 * typing * wW;
+        P.rUpY += Math.sin(t * 0.9 + 1.5) * 0.05 * typing * wW;
+      }
+    }
+
+    // Speaking: nods on emphasis, alternating "explaining" hand gestures
+    const wS = stateW.speaking;
+    if (wS > 0.001) {
+      P.headX += (-mouthWeight * 0.09 + Math.sin(t * 3.8) * 0.018) * wS;
+      P.neckY += wob(t * 0.9, 3) * 0.08 * wS;
+      P.neckZ += wob(t * 0.7, 6) * 0.05 * wS;
+      P.spineX += -mouthWeight * 0.02 * wS;
+      if (armsOn) {
+        // Each hand comes up to "explain" for a beat, then drops; right hand leads
+        const gr = smooth01(wob(t * 0.6, 11) * 1.8 + 0.15) * wS;
+        const gl = smooth01(wob(t * 0.6, 17) * 1.8 - 0.35) * wS;
+        mix('rUpX', 0.4 * ARM_FWD, gr);
+        mix('rUpY', 0.25 * R_INWARD, gr);
+        mix('rLoY', 1.25 * R_ELBOW, gr);
+        mix('rLoX', -0.5, gr);
+        mix('rUpZ', 1.12, gr);
+        P.rHandZ += -0.25 * gr;
+        mix('lUpX', 0.35 * ARM_FWD, gl);
+        mix('lUpY', 0.25 * L_INWARD, gl);
+        mix('lLoY', 1.15 * L_ELBOW, gl);
+        mix('lLoX', -0.5, gl);
+        P.lHandZ += 0.25 * gl;
+      }
+    }
+
+    // Transient emotion reactions
     const reactionActive = Boolean(reactionExpr && performance.now() < reactionUntil);
     if (reactionActive) {
       const k = Math.max(0.25, Math.min(1, reactionIntensity));
       if (reactionExpr === 'sad') {
-        headX += 0.13 * k;
-        neckZ += 0.05 * k;
-        spineX += 0.04 * k;
+        P.headX += 0.13 * k;
+        P.neckZ += 0.05 * k;
+        P.spineX += 0.04 * k;
+        P.lShZ -= 0.05 * k;
+        P.rShZ += 0.05 * k;
       } else if (reactionExpr === 'happy') {
-        headX += (-0.045 + Math.sin(t * 3.6) * 0.018) * k;
-        neckZ += -0.055 * k;
-        spineX += -0.02 * k;
+        P.headX += (-0.045 + Math.sin(t * 3.6) * 0.018) * k;
+        P.neckZ += -0.055 * k;
+        P.spineX += -0.02 * k;
+        P.spineZ += Math.sin(t * 3.6) * 0.02 * k;
       } else if (reactionExpr === 'relaxed') {
-        headX += 0.02 * k;
-        neckZ += 0.045 * k;
+        P.headX += 0.02 * k;
+        P.neckZ += 0.045 * k;
       } else if (reactionExpr === 'surprised') {
-        headX += -0.08 * k;
-        spineX += -0.04 * k;
+        P.headX += -0.08 * k;
+        P.spineX += -0.04 * k;
+        P.lShZ += 0.06 * k;
+        P.rShZ -= 0.06 * k;
       } else if (reactionExpr === 'angry') {
-        headX += 0.06 * k;
-        neckZ += -0.03 * k;
-        spineX += 0.05 * k;
+        P.headX += 0.06 * k;
+        P.neckZ += -0.03 * k;
+        P.spineX += 0.05 * k;
       }
-    } else if (agentState === 'listening') {
-      const pulse = Math.min(1, Math.max(0, listeningLevel));
-      neckZ += -0.068 - pulse * 0.035;
-      neckY += Math.sin(t * 1.15) * 0.025;
-      headX += -0.022 + Math.sin(t * 2.5) * (0.012 + pulse * 0.026);
-      spineX += -0.018 - pulse * 0.014;
-    } else if (agentState === 'thinking') {
-      neckZ += 0.085;
-      neckY += 0.05 + Math.sin(t * 1.1) * 0.03;
-      headX += -0.055 + Math.sin(t * 1.3) * 0.015;
-    } else if (agentState === 'working') {
-      spineX += 0.045;
-      neckY += Math.sin(t * 2.2) * 0.065;
-      headX += 0.045 + Math.sin(t * 3.1) * 0.02;
-    } else if (agentState === 'speaking') {
-      neckY += Math.sin(t * 1.9) * 0.055;
-      neckZ += Math.sin(t * 1.4) * 0.035;
-      headX += Math.sin(t * 3.8) * 0.028;
     }
 
-    // Cursor gaze subtle head/neck follow
-    if (settings.look_at_cursor && awakeFactor > 0.05) {
-      neckY += gazeX * 0.22 * awakeFactor;
-      headX += -gazeY * 0.14 * awakeFactor;
+    // Head follows the (cursor or state-biased) gaze
+    if (awake > 0.05) {
+      P.neckY += gazeX * 0.22 * awake;
+      P.headX += -gazeY * 0.14 * awake;
     }
 
-    let lUpperZ = settings.relaxed_arms ? -1.18 + breath * 0.015 : 0;
-    let lUpperX = settings.relaxed_arms ? 0.06 : 0;
-    let rUpperZ = settings.relaxed_arms ? 1.18 - breath * 0.015 : 0;
-    let rUpperX = settings.relaxed_arms ? 0.06 : 0;
-    let lLowerY = settings.relaxed_arms ? 0.18 : 0;
-    let rLowerY = settings.relaxed_arms ? -0.18 : 0;
-    let rLowerZ = 0;
-    let lLowerZ = 0;
+    // Sleep pose blended over everything: limp arms, sinking head, dozing sway
+    if (sleepWeight > 0.001) {
+      const sb = Math.sin(t * 1.15);
+      const sink = 1 - sleepJerkTimer / Math.max(1, sleepJerkPeriod);
+      const S = {};
+      for (const key of POSE_KEYS) S[key] = 0;
+      S.headX = 0.26 + sink * 0.12 - sleepJerk * 0.22 + Math.sin(t * 1.15 - 0.55) * 0.03;
+      S.headZ = 0.04;
+      S.neckZ = 0.14 + Math.sin(t * 0.57) * 0.02;
+      S.neckY = 0.04;
+      S.spineX = 0.06 + sb * 0.018;
+      S.spineZ = Math.sin(t * 0.3) * 0.03;
+      S.chestX = sb * 0.034;
+      S.lShZ = -0.05 + sb * 0.022;
+      S.rShZ = 0.05 - sb * 0.022;
+      S.lUpZ = -1.36 * armsOn;
+      S.rUpZ = 1.36 * armsOn;
+      S.lLoY = 0.12 * L_ELBOW * armsOn;
+      S.rLoY = 0.12 * R_ELBOW * armsOn;
+      S.lHandZ = -0.12 * armsOn;
+      S.rHandZ = 0.12 * armsOn;
+      for (const key of POSE_KEYS) P[key] += (S[key] - P[key]) * sleepWeight;
+    }
 
-    // Procedural gesture presets (wave | nod | shake | bow | cheer)
+    // Procedural gesture presets (wave | nod | shake | bow | cheer | wake)
+    gestureEnv = 0;
     if (activeGesture) {
       const gElapsed = performance.now() - activeGesture.startedAt;
       if (gElapsed >= activeGesture.durationMs) {
@@ -654,56 +924,60 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
       } else {
         const p = gElapsed / activeGesture.durationMs;
         const env = p < 0.15 ? p / 0.15 : p > 0.82 ? (1 - p) / 0.18 : 1;
+        gestureEnv = env;
         const g = activeGesture.name;
         if (g === 'wave') {
-          rUpperZ = THREE.MathUtils.lerp(rUpperZ, -0.75, env);
-          rUpperX = THREE.MathUtils.lerp(rUpperX, -0.35, env);
-          rLowerZ = Math.sin(p * Math.PI * 6) * 0.42 * env;
-          neckZ += -0.09 * env;
+          mix('rUpZ', -0.75, env);
+          mix('rUpX', -0.35, env);
+          P.rLoZ = Math.sin(p * Math.PI * 6) * 0.42 * env;
+          P.neckZ += -0.09 * env;
         } else if (g === 'nod') {
-          headX += Math.sin(p * Math.PI * 4) * 0.22 * env;
+          P.headX += Math.sin(p * Math.PI * 4) * 0.22 * env;
         } else if (g === 'shake') {
-          neckY += Math.sin(p * Math.PI * 6) * 0.28 * env;
+          P.neckY += Math.sin(p * Math.PI * 6) * 0.28 * env;
         } else if (g === 'bow') {
-          spineX += 0.34 * env;
-          headX += 0.22 * env;
+          P.spineX += 0.34 * env;
+          P.headX += 0.22 * env;
         } else if (g === 'cheer') {
-          lUpperZ = THREE.MathUtils.lerp(lUpperZ, 0.9, env);
-          rUpperZ = THREE.MathUtils.lerp(rUpperZ, -0.9, env);
-          lLowerZ = Math.sin(p * Math.PI * 6) * 0.25 * env;
-          rLowerZ = -Math.sin(p * Math.PI * 6) * 0.25 * env;
-          spineX += -0.05 * env;
-          headX += -0.08 * env;
+          mix('lUpZ', 0.9, env);
+          mix('rUpZ', -0.9, env);
+          P.lLoZ = Math.sin(p * Math.PI * 6) * 0.25 * env;
+          P.rLoZ = -Math.sin(p * Math.PI * 6) * 0.25 * env;
+          P.spineX += -0.05 * env;
+          P.headX += -0.08 * env;
+        } else if (g === 'wake') {
+          // Woken up: right arm stretches overhead, left hand covers the yawn
+          mix('rUpZ', -1.05, env);
+          mix('rUpX', 0.15 * ARM_FWD, env);
+          mix('rLoY', 0.45 * R_ELBOW, env);
+          mix('lUpZ', -1.2, env);
+          mix('lUpX', 0.42 * ARM_FWD, env);
+          mix('lUpY', 0.62 * L_INWARD, env);
+          mix('lLoY', 2.35 * L_ELBOW, env);
+          mix('lHandZ', 0.5, env);
+          P.chestX += -0.1 * env;
+          P.spineX += -0.05 * env;
+          P.headX += -0.2 * env;
+          P.neckZ += Math.sin(p * Math.PI * 2) * 0.06 * env;
         }
       }
     }
 
-    if (lUpper) {
-      lUpper.rotation.z = lUpperZ;
-      lUpper.rotation.x = lUpperX;
-    }
-    if (rUpper) {
-      rUpper.rotation.z = rUpperZ;
-      rUpper.rotation.x = rUpperX;
-    }
-    if (lLower) {
-      lLower.rotation.y = lLowerY;
-      lLower.rotation.z = lLowerZ;
-    }
-    if (rLower) {
-      rLower.rotation.y = rLowerY;
-      rLower.rotation.z = rLowerZ;
-    }
-
-    if (spine) spine.rotation.x = spineX;
-    if (chest) chest.rotation.x = breath * 0.018;
-    if (neck) {
-      neck.rotation.y = neckY;
-      neck.rotation.z = neckZ;
-    }
-    if (head) {
-      head.rotation.x = headX;
-    }
+    const setRot = (node, x, y, z, order = 'XYZ') => {
+      if (node) node.rotation.set(x, y, z, order);
+    };
+    setRot(bone('spine'), P.spineX, P.spineY, P.spineZ);
+    setRot(bone('chest'), P.chestX, P.chestY, P.chestZ);
+    setRot(bone('neck'), P.neckX, P.neckY, P.neckZ);
+    setRot(bone('head'), P.headX, P.headY, P.headZ);
+    setRot(bone('leftShoulder'), 0, 0, P.lShZ);
+    setRot(bone('rightShoulder'), 0, 0, P.rShZ);
+    setRot(bone('leftUpperArm'), P.lUpX, P.lUpY, P.lUpZ);
+    setRot(bone('rightUpperArm'), P.rUpX, P.rUpY, P.rUpZ);
+    setRot(bone('leftLowerArm'), P.lLoX, P.lLoY, P.lLoZ, 'YZX');
+    setRot(bone('rightLowerArm'), P.rLoX, P.rLoY, P.rLoZ, 'YZX');
+    setRot(bone('leftHand'), P.lHandX, 0, P.lHandZ);
+    setRot(bone('rightHand'), P.rHandX, 0, P.rHandZ);
   }
 
   function updateExpressions(vrm, dt) {
@@ -762,6 +1036,12 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
     } else if (sleepWeight > 0.45) {
       const inhale = Math.max(0, Math.sin(elapsed * 1.15));
       targetOu = 0.07 * inhale * sleepWeight;
+    }
+    if (activeGesture?.name === 'wake') {
+      // Yawn: mouth opens wide through the middle of the stretch
+      const yawn = gestureEnv * Math.sin(Math.min(1, (performance.now() - activeGesture.startedAt) / activeGesture.durationMs) * Math.PI);
+      targetAa = Math.max(targetAa, 0.75 * yawn);
+      targetOu = Math.max(targetOu, 0.3 * yawn);
     }
     const atkRate = Math.max(4, Math.min(40, Number(settings.tts_lip_attack ?? 18)));
     const relRate = Math.max(2, Math.min(35, Number(settings.tts_lip_release ?? 9.5)));
@@ -886,8 +1166,21 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
 
   function updateLookAt(dt) {
     const active = Boolean(settings.look_at_cursor) && !isSleeping;
-    const goalX = active ? targetGazeX : 0;
-    const goalY = active ? targetGazeY : 0;
+    // States steer the eyes: thinking looks up to the side, working looks down at the "keys"
+    const focus = Math.min(0.85, stateW.thinking + stateW.working * (1 - workGlanceW));
+    let biasX = stateW.thinking * 0.55 * thinkSideW;
+    let biasY = stateW.thinking * 0.6 + stateW.working * (-0.55 + workGlanceW * 0.75);
+    if (idleAction && (idleAction.name === 'glance' || idleAction.name === 'look_around')) {
+      const sweep = idleAction.name === 'glance' ? 1 : Math.sin(idleAction.age * 1.9);
+      biasX += idleActionW * stateW.idle * idleAction.side * sweep * 0.8;
+    }
+    if (isSleeping) {
+      biasX = 0;
+      biasY = 0;
+    }
+    const cursorK = active ? 1 - focus : 0;
+    const goalX = targetGazeX * cursorK + biasX;
+    const goalY = targetGazeY * cursorK + biasY;
     const k = Math.min(1, dt * 8);
     gazeX += (goalX - gazeX) * k;
     gazeY += (goalY - gazeY) * k;
@@ -910,6 +1203,7 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
     elapsed += dt;
 
     if (currentVrm) {
+      updateMotion(dt);
       updateLookAt(dt);
       if (currentAction && mixer) {
         mixer.update(dt);
