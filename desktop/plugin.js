@@ -30607,6 +30607,7 @@ var DEFAULT_SETTINGS = {
   idle_sleep_enabled: !0,
   idle_sleep_delay_s: 30,
   idle_sleep_snore: !0,
+  idle_bored_face: !0,
   vfx_enabled: !0,
   look_at_cursor: !0,
   click_interactions: !0,
@@ -30902,7 +30903,7 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
     "lHandZ",
     "rHandX",
     "rHandZ"
-  ], IDLE_ACTIONS = ["glance", "tilt", "stretch", "shift", "hands", "look_around"], smooth01 = (x) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x), envelope = (age, dur, fadeIn, fadeOut) => Math.min(smooth01(age / fadeIn), smooth01((dur - age) / fadeOut)), wob = (t, s) => Math.sin(t * 0.71 + s) * 0.5 + Math.sin(t * 1.33 + s * 2.1) * 0.3 + Math.sin(t * 2.17 + s * 3.7) * 0.2, stateW = { idle: 1, listening: 0, thinking: 0, working: 0, speaking: 0 }, idleAction = null, idleActionW = 0, idleActionTimer = 5 + Math.random() * 5, thinkSide = 1, thinkSideW = 1, thinkSwapTimer = 4, workGlance = null, workGlanceW = 0, workGlanceTimer = 3.5, sleepJerk = 0, sleepJerkPeriod = 10, sleepJerkTimer = 10, gestureEnv = 0;
+  ], IDLE_ACTIONS = ["glance", "tilt", "stretch", "shift", "hands", "look_around"], smooth01 = (x) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x), envelope = (age, dur, fadeIn, fadeOut) => Math.min(smooth01(age / fadeIn), smooth01((dur - age) / fadeOut)), wob = (t, s) => Math.sin(t * 0.71 + s) * 0.5 + Math.sin(t * 1.33 + s * 2.1) * 0.3 + Math.sin(t * 2.17 + s * 3.7) * 0.2, stateW = { idle: 1, listening: 0, thinking: 0, working: 0, speaking: 0 }, idleAction = null, idleActionW = 0, idleActionTimer = 5 + Math.random() * 5, thinkSide = 1, thinkSideW = 1, thinkSwapTimer = 4, workGlance = null, workGlanceW = 0, workGlanceTimer = 3.5, sleepJerk = 0, sleepJerkPeriod = 10, sleepJerkTimer = 10, gestureEnv = 0, boredW = 0;
   function updateMotion(dt) {
     let k = Math.min(1, dt * 3.2);
     for (let s of Object.keys(stateW))
@@ -30988,7 +30989,7 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
     let em = vrm.expressionManager;
     if (!em) return;
     let activeExpr = manualExpr, activeGoal = 0.85;
-    reactionExpr && performance.now() < reactionUntil ? (activeExpr = reactionExpr, activeGoal = reactionIntensity) : (reactionExpr = null, manualExpr === "neutral" && (agentState === "listening" ? (activeExpr = "happy", activeGoal = 0.14 + Math.min(1, Math.max(0, listeningLevel)) * 0.14) : agentState === "working" ? (activeExpr = "surprised", activeGoal = 0.16) : agentState === "thinking" ? (activeExpr = "relaxed", activeGoal = 0.25) : sleepWeight > 0.15 && (activeExpr = "relaxed", activeGoal = 0.28 * sleepWeight)));
+    reactionExpr && performance.now() < reactionUntil ? (activeExpr = reactionExpr, activeGoal = reactionIntensity) : (reactionExpr = null, manualExpr === "neutral" && (agentState === "listening" ? (activeExpr = "happy", activeGoal = 0.14 + Math.min(1, Math.max(0, listeningLevel)) * 0.14) : agentState === "working" ? (activeExpr = "surprised", activeGoal = 0.16) : agentState === "thinking" ? (activeExpr = "relaxed", activeGoal = 0.25) : sleepWeight > 0.15 ? (activeExpr = "relaxed", activeGoal = 0.28 * sleepWeight) : boredW > 0.01 && (activeExpr = "sad", activeGoal = 0.3 * boredW)));
     let speed = Math.min(1, dt * 8);
     for (let name of Object.keys(exprWeights)) {
       let goal = activeExpr === name ? activeGoal : 0;
@@ -31025,6 +31026,11 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
       }
       let lidGuard = Math.max(0, 1 - exprWeights.happy * 0.85);
       finalBlink = blinkWeight * lidGuard;
+    }
+    let reactionNow = !!(reactionExpr && performance.now() < reactionUntil), boredGoal = settings.idle_bored_face && agentState === "idle" && manualExpr === "neutral" && !reactionNow && !activeGesture && !lipTarget.active ? 1 : 0;
+    if (boredW += (boredGoal - boredW) * Math.min(1, dt * (boredGoal ? 0.8 : 6)), boredW > 1e-3) {
+      let lid = (0.4 + Math.max(0, Math.sin(elapsed * 0.37)) * 0.08) * boredW;
+      finalBlink = lid + (1 - lid) * finalBlink;
     }
     sleepWeight > 1e-3 && (finalBlink = Math.max(finalBlink, Math.min(1, sleepWeight * 1.15)));
     try {
@@ -32420,6 +32426,14 @@ function AvatarSettingsPage({ atoms, actions }) {
                   label: "Snoring audio",
                   checked: settings.idle_sleep_snore ?? !0,
                   onChange: (v) => actions.patchSettings({ idle_sleep_snore: v })
+                }
+              ),
+              /* @__PURE__ */ jsx(
+                PageCheck,
+                {
+                  label: "Bored idle face (half-lidded eyes)",
+                  checked: settings.idle_bored_face ?? !0,
+                  onChange: (v) => actions.patchSettings({ idle_bored_face: v })
                 }
               ),
               /* @__PURE__ */ jsx(
@@ -34318,6 +34332,14 @@ function AvatarPane({ mode = "pane", orbitUnlocked = !0 } = {}) {
                     label: "Snore SFX",
                     checked: settings.idle_sleep_snore ?? !0,
                     onChange: (v) => patchSettings({ idle_sleep_snore: v })
+                  }
+                ),
+                /* @__PURE__ */ jsx2(
+                  CheckRow,
+                  {
+                    label: "Bored idle face",
+                    checked: settings.idle_bored_face ?? !0,
+                    onChange: (v) => patchSettings({ idle_bored_face: v })
                   }
                 ),
                 /* @__PURE__ */ jsx2(

@@ -20,6 +20,7 @@ export const DEFAULT_SETTINGS = {
   idle_sleep_enabled: true,
   idle_sleep_delay_s: 30,
   idle_sleep_snore: true,
+  idle_bored_face: true,
   vfx_enabled: true,
   look_at_cursor: true,
   click_interactions: true,
@@ -601,6 +602,7 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
   let sleepJerkPeriod = 10;
   let sleepJerkTimer = 10;
   let gestureEnv = 0;
+  let boredW = 0; // half-lidded, slightly droopy idle face
 
   function updateMotion(dt) {
     const k = Math.min(1, dt * 3.2);
@@ -1005,6 +1007,10 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
         } else if (sleepWeight > 0.15) {
           activeExpr = 'relaxed';
           activeGoal = 0.28 * sleepWeight;
+        } else if (boredW > 0.01) {
+          // Bored: brows droop a touch (the lids are lowered below, with the blink)
+          activeExpr = 'sad';
+          activeGoal = 0.3 * boredW;
         }
       }
     }
@@ -1085,6 +1091,19 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
       }
       const lidGuard = Math.max(0, 1 - exprWeights.happy * 0.85);
       finalBlink = blinkWeight * lidGuard;
+    }
+    // Bored idle face: eased in after a few calm seconds, out at once on any activity
+    const reactionNow = Boolean(reactionExpr && performance.now() < reactionUntil);
+    const boredGoal =
+      settings.idle_bored_face && agentState === 'idle' && manualExpr === 'neutral' && !reactionNow &&
+      !activeGesture && !lipTarget.active
+        ? 1
+        : 0;
+    boredW += (boredGoal - boredW) * Math.min(1, dt * (boredGoal ? 0.8 : 6));
+    if (boredW > 0.001) {
+      // Half-lidded eyes that sag a little lower now and then; normal blinks still close them fully
+      const lid = (0.4 + Math.max(0, Math.sin(elapsed * 0.37)) * 0.08) * boredW;
+      finalBlink = lid + (1 - lid) * finalBlink;
     }
     if (sleepWeight > 0.001) {
       finalBlink = Math.max(finalBlink, Math.min(1, sleepWeight * 1.15));

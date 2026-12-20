@@ -695,6 +695,11 @@ export function AvatarSettingsPage({ atoms, actions }) {
               onChange={(v) => actions.patchSettings({ idle_sleep_snore: v })}
             />
             <PageCheck
+              label="Bored idle face (half-lidded eyes)"
+              checked={settings.idle_bored_face ?? true}
+              onChange={(v) => actions.patchSettings({ idle_bored_face: v })}
+            />
+            <PageCheck
               label="Anime VFX (💢 Zzz ✨ ! 💧)"
               checked={settings.vfx_enabled ?? true}
               onChange={(v) => actions.patchSettings({ vfx_enabled: v })}

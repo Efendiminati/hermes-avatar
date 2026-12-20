@@ -1720,6 +1720,11 @@ function AvatarPane({ mode = 'pane', orbitUnlocked = true } = {}) {
               onChange={(v) => patchSettings({ idle_sleep_snore: v })}
             />
             <CheckRow
+              label="Bored idle face"
+              checked={settings.idle_bored_face ?? true}
+              onChange={(v) => patchSettings({ idle_bored_face: v })}
+            />
+            <CheckRow
               label="Anime VFX"
               checked={settings.vfx_enabled ?? true}
               onChange={(v) => patchSettings({ vfx_enabled: v })}

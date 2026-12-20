@@ -131,6 +131,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "idle_sleep_enabled": True,
     "idle_sleep_delay_s": 30.0,
     "idle_sleep_snore": True,
+    "idle_bored_face": True,
     "vfx_enabled": True,
     "look_at_cursor": True,
     "click_interactions": True,
