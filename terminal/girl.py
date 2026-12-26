@@ -1,8 +1,8 @@
 """Plays the avatar's character frames.
 
-`girl.json` holds every move of the 3D avatar drawn out of characters, in two sizes. The same frames
+`girl.json` holds every move of the avatar, drawn by hand out of characters, in two sizes. The same frames
 and the same player are in https://github.com/Efendiminati/pane-pal, which also has the tool that
-makes them (tools/make-frames.mjs). `companion.mjs` is this player for the Hermes TUI.
+makes them (tools/draw_girl.py). `companion.mjs` is this player for the Hermes TUI.
 """
 
 from __future__ import annotations
