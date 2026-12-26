@@ -16,53 +16,46 @@ sys.modules["avatar_terminal"] = importlib.util.module_from_spec(_spec)
 from avatar_terminal import companion as companion_module, girl  # noqa: E402
 
 FRAMES = girl.load_frames()
-SCRIPT = ["idle"] * 200 + ["thinking"] * 20 + ["working"] * 30 + ["sad"] * 12 + ["speaking"] * 30 + ["sleep"] * 60 + ["tired"] * 150 + ["idle"] * 9
+SCRIPT = ["idle"] * 200 + ["thinking"] * 20 + ["working"] * 30 + ["sad"] * 12 + ["speaking"] * 30 + ["sleep"] * 60 + ["tired"] * 5 + ["idle"] * 9
 SAME_PLAY = """
 import { readFileSync } from 'node:fs'
 const { createPlayer } = await import(process.argv[1])
 const { frames, script } = JSON.parse(readFileSync(0, 'utf8'))
-let n = 0
-const her = createPlayer(JSON.parse(readFileSync(frames, 'utf8')), () => (n = (n * 5 + 3) % 16) / 16)
-console.log(JSON.stringify(script.map(pose => { her.step(pose); return [her.now(), her.picture('small', 12)] })))
+const her = createPlayer(JSON.parse(readFileSync(frames, 'utf8')))
+console.log(JSON.stringify(script.map(pose => { her.step(pose); return her.picture(40, 12) })))
 """
 
 
 class PlayerTest(unittest.TestCase):
     def test_every_picture_is_whole(self):
-        for size, made in FRAMES["sizes"].items():
-            for name, clip in made["clips"].items():
-                self.assertGreater(len(clip), 1, name)
-                for frame in clip:
-                    self.assertEqual(len(frame), made["rows"])
-            her = girl.Player(FRAMES)
-            for number in range(len(made["lines"])):
-                self.assertEqual(sum(len(text) for _, text in her._line(size, number)), made["columns"])
+        self.assertEqual(set(FRAMES["poses"]), {"idle", "thinking", "working", "speaking", "happy", "sad", "sleep"})
+        her = girl.Player(FRAMES)
+        for pose, frames in FRAMES["poses"].items():
+            for _ in range(len(frames) * 2):
+                her.step(pose)
+                for columns, rows in ((46, 26), (31, 9)):
+                    picture = her.picture(columns, rows)
+                    self.assertEqual(len(picture), rows)
+                    self.assertEqual({sum(len(text) for _, text in line) for line in picture}, {columns})
 
-    def test_goes_between_poses_and_fidgets(self):
-        her = girl.Player(FRAMES, lambda: 0)
-        seen = []
-        for pose in ["idle"] * 90 + ["working"] * 8 + ["happy"] * 14:
-            her.step(pose)
-            if not seen or seen[-1] != her.now()[0]:
-                seen.append(her.now()[0])
-        self.assertEqual(seen, ["idle", "glance", "idle", "idle>working", "working", "working>idle", "idle>happy", "happy"])
+    def test_loops_forward_and_back(self):
+        her, count, seen = girl.Player(FRAMES), len(FRAMES["poses"]["happy"]), []
+        for _ in range(count * 2 - 2):
+            her.step("happy")
+            seen.append(json.dumps(her.picture(46, 26)))
+        self.assertEqual(seen[:count - 2], seen[count - 1:-1][::-1])
+        her.step("surprised")
+        self.assertEqual(her._pose, "idle")
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_tui_plays_the_same(self):
         ran = subprocess.run(
             [shutil.which("node"), "--input-type=module", "-e", SAME_PLAY, (ROOT / "terminal" / "companion.mjs").as_uri()],
             input=json.dumps({"frames": str(girl.FRAMES_PATH), "script": SCRIPT}), capture_output=True, text=True, encoding="utf-8", timeout=30, check=True)
-        n = 0
-
-        def rand():
-            nonlocal n
-            n = (n * 5 + 3) % 16
-            return n / 16
-
-        her, mine = girl.Player(FRAMES, rand), []
+        her, mine = girl.Player(FRAMES), []
         for pose in SCRIPT:
             her.step(pose)
-            mine.append([her.now(), her.picture("small", 12)])
+            mine.append(her.picture(40, 12))
         self.assertEqual(json.loads(ran.stdout), json.loads(json.dumps(mine)))
 
 
@@ -92,18 +85,16 @@ class CompanionTest(unittest.TestCase):
         self.her = companion_module.Companion()
 
     def pose(self, later=0.0):
-        with mock.patch.object(companion_module.time, "localtime", return_value=mock.Mock(tm_hour=15)):
-            return companion_module.pose_of(self.her.state, time.time() + later)
+        return companion_module.pose_of(self.her.state, time.time() + later)
 
     def test_off_until_asked_and_remembered(self):
         self.assertFalse(companion_module.is_on())
-        self.assertIn("/companion on", self.her.command("wave"))
         self.assertFalse(companion_module.STATE_PATH.exists())
         self.her.command("on")
         self.assertTrue(companion_module.is_on())
         self.her.command("")
         self.assertFalse(companion_module.is_on())
-        self.assertEqual(self.her.command("dance"), companion_module.USAGE)
+        self.assertEqual(self.her.command("wave"), companion_module.USAGE)
 
     def test_follows_a_turn(self):
         self.her.command("on")
@@ -129,8 +120,10 @@ class CompanionTest(unittest.TestCase):
 
     def test_does_what_avatar_react_asks(self):
         self.her.command("on")
-        self.her.react({"expression": "surprised", "duration_ms": 1000, "animation": "bow"})
-        self.assertEqual((self.pose(), self.her.state["play"]), ("surprised", "bow"))
+        self.her.react({"expression": "happy", "duration_ms": 1000, "animation": "bow"})
+        self.assertEqual((self.pose(), self.pose(2)), ("happy", "idle"))
+        self.her.react({"expression": "surprised", "duration_ms": 1000})
+        self.assertEqual(self.pose(), "idle")
         self.her.react({"expression": "neutral", "duration_ms": 1000, "action": "sleep"})
         self.assertEqual(self.pose(), "sleep")
 
@@ -142,7 +135,7 @@ class CompanionTest(unittest.TestCase):
         self.her.command("on")
         self.her.on_turn(session_id="s", platform="cli")
         stage._picture = stage._next()
-        self.assertEqual((stage._state, stage._height()), (self.her.state, 17))
+        self.assertEqual((stage._state, stage._height()), (self.her.state, 26))
         self.assertIn("█", "".join(text for _, text in stage._fragments()))
         cli = mock.Mock(spec=["_clarify_state"])
         stage._cli = cli
@@ -151,7 +144,7 @@ class CompanionTest(unittest.TestCase):
     def test_leaves_room_for_the_chat(self):
         stage = companion_module.Stage(None, None)
         stage._player = girl.Player(FRAMES)
-        self.assertEqual([len(stage.fit(120, rows)) for rows in (18, 26, 40, 60)], [0, 12, 17, 26])
+        self.assertEqual([len(stage.fit(120, rows)) for rows in (18, 26, 40, 60)], [0, 12, 26, 26])
         self.assertEqual(stage.fit(30, 60), [])
 
 
