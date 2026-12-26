@@ -30593,6 +30593,101 @@ function createSnoreSynth() {
   return { triggerBreath, stop, dispose: dispose2 };
 }
 
+// src/ascii-view.js
+var GLYPHS = " .,'`-_:;~^\"!/\\|()<>+=*?7i1c6xoe%&#8@", FULL = new Set("@&#8%"), HAIR = "%6?%/68%", SHIRT = "/_/;/_/:", TYPED = "%/6?_{}=+;<>#", FONT = 'Consolas, "Cascadia Mono", Menlo, "DejaVu Sans Mono", monospace', SUB = 4, FRAME_S = 1 / 15;
+function canvas2d(width, height) {
+  let canvas = document.createElement("canvas");
+  return canvas.width = width, canvas.height = height, canvas.getContext("2d", { willReadFrequently: !0 });
+}
+var forms = null;
+function glyphForms() {
+  if (forms) return forms;
+  let ctx = canvas2d(8, 16);
+  return ctx.fillStyle = "#fff", ctx.textBaseline = "alphabetic", ctx.font = `14px ${FONT}`, forms = new Float32Array(GLYPHS.length * SUB * SUB), [...GLYPHS].forEach((glyph, g) => {
+    ctx.clearRect(0, 0, 8, 16), ctx.fillText(glyph, 0, 12);
+    let { data } = ctx.getImageData(0, 0, 8, 16);
+    for (let y = 0; y < 16; y++)
+      for (let x = 0; x < 8; x++) forms[g * 16 + (y >> 2) * SUB + (x >> 1)] += data[(y * 8 + x) * 4 + 3] / 255 / 8;
+  }), forms;
+}
+var isLight = (r, g, b) => r + g + b > 420;
+function createAsciiConverter() {
+  let ctx = null;
+  return function(source, columns, rows) {
+    let shapes = glyphForms(), w = columns * SUB, h = rows * SUB;
+    (ctx?.canvas.width !== w || ctx.canvas.height !== h) && (ctx = canvas2d(w, h), ctx.imageSmoothingQuality = "high"), ctx.clearRect(0, 0, w, h);
+    let keep = Math.min(source.width, source.height * columns / (rows * 2));
+    ctx.drawImage(source, (source.width - keep) / 2, 0, keep, source.height, 0, 0, w, h);
+    let { data } = ctx.getImageData(0, 0, w, h), glyphs = new Array(columns * rows), colors = new Uint8ClampedArray(columns * rows * 3), ink = new Float32Array(SUB * SUB);
+    for (let cell = 0; cell < glyphs.length; cell++) {
+      let left = cell % columns * SUB, top = Math.floor(cell / columns) * SUB, cover = 0, r = 0, g = 0, b = 0;
+      for (let i = 0; i < ink.length; i++) {
+        let at = ((top + (i >> 2)) * w + left + (i & 3)) * 4, alpha = data[at + 3] / 255, light = (data[at] * 0.3 + data[at + 1] * 0.55 + data[at + 2] * 0.15) / 255;
+        ink[i] = alpha * (0.08 + 0.42 * Math.max(0, 1 - light) ** 1.5), cover += alpha, r += data[at] / 255 * alpha, g += data[at + 1] / 255 * alpha, b += data[at + 2] / 255 * alpha;
+      }
+      if (cover < ink.length * 0.12) {
+        glyphs[cell] = " ";
+        continue;
+      }
+      let best = 0, least = 1 / 0;
+      for (let n = 0; n < GLYPHS.length; n++) {
+        let off = 0;
+        for (let i = 0; i < ink.length && off < least; i++) off += (ink[i] - shapes[n * 16 + i]) ** 2;
+        off < least && (least = off, best = n);
+      }
+      let glyph = GLYPHS[best], boost = Math.min(1.35, cover / Math.max(r, g, b, 1e-6)) / cover;
+      r *= boost, g *= boost, b *= boost;
+      let peak = Math.max(r, g, b);
+      if (glyph !== " " && peak < 0.24) {
+        let isHair = peak < 0.045;
+        if (FULL.has(glyph)) {
+          let spot = (Math.imul(cell, 2654435761) >>> 16) % 8;
+          glyph = (isHair ? HAIR : SHIRT)[spot];
+        }
+        [r, g, b] = isHair ? [0.5, 0.42, 0.72] : [0.27, 0.29, 0.5];
+      } else r > 1.5 * g && r > 1.15 * b && ([r, g, b] = [0.86, 0.13, 0.2]);
+      glyphs[cell] = glyph, colors.set([r * 255, g * 255, b * 255], cell * 3);
+    }
+    return { columns, rows, glyphs, colors };
+  };
+}
+function createAsciiView({ canvas, container }) {
+  let layer = document.createElement("canvas");
+  layer.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none", getComputedStyle(container).position === "static" && (container.style.position = "relative"), canvas.after(layer);
+  let ctx = layer.getContext("2d"), convert = createAsciiConverter(), isOn = !1, rows = 34, since = 0, clock = 0;
+  return {
+    set({ on, detail }) {
+      detail && (rows = Math.max(16, Math.min(80, Math.round(detail)))), !(on === void 0 || on === isOn) && (isOn = on, since = FRAME_S, layer.style.display = on ? "block" : "none", canvas.style.opacity = on ? "0" : "");
+    },
+    /** Call right after the 3D picture is drawn, before the browser clears it. */
+    draw(dt, isTyping) {
+      if (since += dt, clock += dt, !isOn || since < FRAME_S) return;
+      since = 0;
+      let { width, height } = canvas;
+      if (!width || !height) return;
+      (layer.width !== width || layer.height !== height) && (layer.width = width, layer.height = height);
+      let tall = height / rows, columns = Math.max(8, Math.round(width / tall * 2)), wide = width / columns, { glyphs, colors } = convert(canvas, columns, rows);
+      ctx.clearRect(0, 0, width, height), ctx.font = `${tall * 0.88}px ${FONT}`, ctx.textBaseline = "middle", ctx.textAlign = "center";
+      let at = Math.floor(clock * 4);
+      for (let cell = 0; cell < glyphs.length; cell++) {
+        let x = cell % columns, y = (cell - x) / columns, glyph = glyphs[cell], [r, g, b] = colors.subarray(cell * 3, cell * 3 + 3);
+        if (isTyping && y === rows - 1)
+          glyph = (at + x) % 9 === 0 ? " " : TYPED[(at + x) * 7 % TYPED.length], [r, g, b] = [155, 226, 140];
+        else if (glyph !== " " && isLight(r, g, b)) {
+          ctx.fillStyle = `rgb(${r * 0.86},${g * 0.86},${b * 0.86})`;
+          let left = Math.floor(x * wide), top = Math.floor(y * tall);
+          ctx.fillRect(left, top, Math.ceil((x + 1) * wide) - left, Math.ceil((y + 1) * tall) - top);
+          continue;
+        }
+        glyph !== " " && (ctx.fillStyle = `rgb(${r},${g},${b})`, ctx.fillText(glyph, (x + 0.5) * wide, (y + 0.5) * tall));
+      }
+    },
+    dispose() {
+      canvas.style.opacity = "", layer.remove();
+    }
+  };
+}
+
 // src/vrm-engine.js
 var DEFAULT_SETTINGS = {
   default_model: "",
@@ -30601,6 +30696,10 @@ var DEFAULT_SETTINGS = {
   exposure: 1.05,
   camera_distance: 1.25,
   camera_y_offset: 0,
+  ascii: !1,
+  // drawn with terminal characters
+  ascii_detail: 34,
+  // rows of characters
   idle_breathing: !0,
   idle_blink: !0,
   idle_sway: !0,
@@ -30666,7 +30765,7 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
     surprised: 0,
     sad: 0,
     angry: 0
-  }, mouthWeight = 0, blinkTimer = 2.4, blinkPhase = 0, BLINK_DURATION = 0.14, vfx = createAvatarVfx(scene), snoreSynth = createSnoreSynth(), idleElapsed = 0, forcedSleep = !1, sleepWeight = 0, isSleeping = !1, snoreTimer = 0.6, audioMuted = !1, audioVolume = settings.tts_volume ?? 0.9;
+  }, mouthWeight = 0, blinkTimer = 2.4, blinkPhase = 0, BLINK_DURATION = 0.14, vfx = createAvatarVfx(scene), asciiView = createAsciiView({ canvas, container }), snoreSynth = createSnoreSynth(), idleElapsed = 0, forcedSleep = !1, sleepWeight = 0, isSleeping = !1, snoreTimer = 0.6, audioMuted = !1, audioVolume = settings.tts_volume ?? 0.9;
   function setSleepingFlag(next) {
     next !== isSleeping && (isSleeping = next, next || snoreSynth.stop(), onSleepChange?.(next));
   }
@@ -31085,13 +31184,13 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
     if (disposed) return;
     rafId = requestAnimationFrame(animate);
     let dt = Math.min(clock.getDelta(), 0.1);
-    elapsed += dt, currentVrm && (updateMotion(dt), updateLookAt(dt), currentAction && mixer ? mixer.update(dt) : applyPose(currentVrm, elapsed), updateExpressions(currentVrm, dt), currentVrm.update(dt), updateBehaviorsAndVfx(dt)), controls.update(), renderer.render(scene, camera), frames += 1, fpsAccum += dt, fpsAccum >= 0.5 && (onFps?.(Math.round(frames / fpsAccum)), frames = 0, fpsAccum = 0);
+    elapsed += dt, currentVrm && (updateMotion(dt), updateLookAt(dt), currentAction && mixer ? mixer.update(dt) : applyPose(currentVrm, elapsed), updateExpressions(currentVrm, dt), currentVrm.update(dt), updateBehaviorsAndVfx(dt)), controls.update(), renderer.render(scene, camera), asciiView.draw(dt, agentState === "working"), frames += 1, fpsAccum += dt, fpsAccum >= 0.5 && (onFps?.(Math.round(frames / fpsAccum)), frames = 0, fpsAccum = 0);
   }
   return animate(), {
     loadUrl,
     loadArrayBuffer,
     setSettings(patch, reframe = !1) {
-      Object.assign(settings, patch), renderer.toneMappingExposure = settings.exposure, patch.tts_volume !== void 0 && (audioVolume = Number(patch.tts_volume) || 0.9), patch.idle_sleep_enabled === !1 && !forcedSleep && wakeUp(), patch.idle_sleep_snore === !1 && snoreSynth.stop(), patch.default_expression && (manualExpr = patch.default_expression), patch.appearance_overrides !== void 0 && applyAppearanceOverrides(), reframe && applyCameraFraming();
+      Object.assign(settings, patch), renderer.toneMappingExposure = settings.exposure, asciiView.set({ on: patch.ascii, detail: patch.ascii_detail }), patch.tts_volume !== void 0 && (audioVolume = Number(patch.tts_volume) || 0.9), patch.idle_sleep_enabled === !1 && !forcedSleep && wakeUp(), patch.idle_sleep_snore === !1 && snoreSynth.stop(), patch.default_expression && (manualExpr = patch.default_expression), patch.appearance_overrides !== void 0 && applyAppearanceOverrides(), reframe && applyCameraFraming();
     },
     getAppearanceInfo,
     getSettings() {
@@ -31127,6 +31226,10 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
     },
     playVrmaBuffer,
     playGesture,
+    /** Starts one idle move now: glance, tilt, stretch, shift, hands or look_around. */
+    fidget(name, side = 1) {
+      IDLE_ACTIONS.includes(name) && (idleAction = { name, age: 0, dur: name === "look_around" ? 3.4 : name === "stretch" ? 2.8 : 2.4, side });
+    },
     stopAnimation,
     triggerHeadpat,
     triggerPoke,
@@ -31155,7 +31258,7 @@ function createVrmEngine({ canvas, container, onStatus, onFps, onInspect, onSlee
       controls.enabled = !!enabled;
     },
     dispose() {
-      disposed = !0, rafId && cancelAnimationFrame(rafId), window.removeEventListener("pointermove", handleWindowPointerMove), canvas?.removeEventListener("pointerdown", handleCanvasPointerDown), canvas?.removeEventListener("pointerup", handleCanvasPointerUp), stopAnimation(), scene.remove(lookTarget), vfx.dispose(), snoreSynth.dispose(), ro.disconnect(), controls.dispose(), currentVrm && (scene.remove(currentVrm.scene), VRMUtils.deepDispose(currentVrm.scene), currentVrm = null), renderer.dispose();
+      disposed = !0, rafId && cancelAnimationFrame(rafId), window.removeEventListener("pointermove", handleWindowPointerMove), canvas?.removeEventListener("pointerdown", handleCanvasPointerDown), canvas?.removeEventListener("pointerup", handleCanvasPointerUp), stopAnimation(), scene.remove(lookTarget), vfx.dispose(), asciiView.dispose(), snoreSynth.dispose(), ro.disconnect(), controls.dispose(), currentVrm && (scene.remove(currentVrm.scene), VRMUtils.deepDispose(currentVrm.scene), currentVrm = null), renderer.dispose();
     }
   };
 }
@@ -32359,6 +32462,25 @@ function AvatarSettingsPage({ atoms, actions }) {
                 )
               ] })
             ] }),
+            /* @__PURE__ */ jsx(
+              PageCheck,
+              {
+                label: "Terminal look (draw the avatar out of characters)",
+                checked: settings.ascii ?? !1,
+                onChange: (v) => actions.patchSettings({ ascii: v })
+              }
+            ),
+            settings.ascii && /* @__PURE__ */ jsx(
+              PageSlider,
+              {
+                label: "Lines of characters",
+                value: settings.ascii_detail ?? 34,
+                min: 16,
+                max: 80,
+                step: 1,
+                onChange: (v) => actions.patchSettings({ ascii_detail: v })
+              }
+            ),
             /* @__PURE__ */ jsx(
               PageSlider,
               {
@@ -34378,8 +34500,27 @@ function AvatarPane({ mode = "pane", orbitUnlocked = !0 } = {}) {
                     checked: settings.click_interactions ?? !0,
                     onChange: (v) => patchSettings({ click_interactions: v })
                   }
+                ),
+                /* @__PURE__ */ jsx2(
+                  CheckRow,
+                  {
+                    label: "Terminal look",
+                    checked: settings.ascii ?? !1,
+                    onChange: (v) => patchSettings({ ascii: v })
+                  }
                 )
               ] }),
+              settings.ascii && /* @__PURE__ */ jsx2(
+                SliderRow,
+                {
+                  label: "Lines of characters",
+                  value: settings.ascii_detail ?? 34,
+                  min: 16,
+                  max: 80,
+                  step: 1,
+                  onChange: (v) => patchSettings({ ascii_detail: v })
+                }
+              ),
               /* @__PURE__ */ jsx2(
                 SliderRow,
                 {
@@ -35025,6 +35166,16 @@ var desktop_plugin_default = {
           label: "Avatar: Toggle Customize Drawer",
           keywords: ["avatar", "vrm", "settings", "customize"],
           run: () => $settingsOpen.set(!$settingsOpen.get())
+        }
+      },
+      {
+        id: "ascii",
+        area: PALETTE_AREA,
+        data: {
+          id: "hermes-avatar.ascii",
+          label: "Avatar: Toggle Terminal Look",
+          keywords: ["avatar", "ascii", "terminal", "characters", "look"],
+          run: () => patchSharedSettings({ ascii: !$settings.get().ascii })
         }
       },
       {

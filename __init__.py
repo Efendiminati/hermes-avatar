@@ -1,7 +1,8 @@
 """Hermes Avatar agent plugin entry point.
 
 Registers the `avatar_react` tool so Hermes Agent can explicitly drive the 3D VRM
-avatar's expressions, anime VFX, sleep/wake state, click interactions, and animations.
+avatar's expressions, anime VFX, sleep/wake state, click interactions, and animations, and brings the
+avatar to the terminal (`/companion`, see terminal/).
 """
 
 from __future__ import annotations
@@ -11,11 +12,15 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .terminal.companion import Companion, install
+
 PLUGIN_ROOT = Path(__file__).resolve().parent
 REACTION_PATH = PLUGIN_ROOT / "web" / "dist" / "reaction.json"
 
 _VALID_EXPRESSIONS = {"neutral", "happy", "relaxed", "surprised", "sad", "angry"}
 _VALID_ACTIONS = {"", "none", "sleep", "wake", "headpat", "poke"}
+
+_companion: Companion | None = None
 
 AVATAR_REACT_SCHEMA: dict[str, Any] = {
     "name": "avatar_react",
@@ -97,11 +102,15 @@ def _handle_avatar_react(args: dict[str, Any], **_kwargs: Any) -> str:
 
     REACTION_PATH.parent.mkdir(parents=True, exist_ok=True)
     REACTION_PATH.write_text(json.dumps(data), encoding="utf-8")
+    if _companion is not None:
+        _companion.react(data)
     return json.dumps({"ok": True, "reaction": data})
 
 
 def register(ctx) -> None:
-    """Register agent-side avatar_react tool."""
+    """Register the avatar_react tool and the terminal companion."""
+    global _companion
+    _companion = install(ctx)
     ctx.register_tool(
         name="avatar_react",
         toolset="hermes-avatar",

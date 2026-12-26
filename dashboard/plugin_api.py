@@ -123,6 +123,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "background": "studio",        # studio | midnight | transparent | solid
     "background_color": "#111318",
     "exposure": 1.05,
+    "ascii": False,                # terminal look: drawn out of characters
+    "ascii_detail": 34.0,          # how many lines of them
     "camera_distance": 1.25,
     "camera_y_offset": 0.0,
     "idle_breathing": True,
@@ -286,6 +288,7 @@ def _save_settings(patch_data: dict[str, Any]) -> dict[str, Any]:
             if isinstance(val, dict):
                 current[key] = val
     current["exposure"] = max(0.3, min(2.5, current["exposure"]))
+    current["ascii_detail"] = max(16.0, min(80.0, current["ascii_detail"]))
     current["camera_distance"] = max(0.5, min(3.5, current["camera_distance"]))
     current["camera_y_offset"] = max(-0.4, min(0.4, current["camera_y_offset"]))
     if current["display_mode"] not in {"pane", "floating", "hidden"}:

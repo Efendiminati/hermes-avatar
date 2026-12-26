@@ -639,6 +639,21 @@ export function AvatarSettingsPage({ atoms, actions }) {
               )}
             </div>
           </div>
+          <PageCheck
+            label="Terminal look (draw the avatar out of characters)"
+            checked={settings.ascii ?? false}
+            onChange={(v) => actions.patchSettings({ ascii: v })}
+          />
+          {settings.ascii && (
+            <PageSlider
+              label="Lines of characters"
+              value={settings.ascii_detail ?? 34}
+              min={16}
+              max={80}
+              step={1}
+              onChange={(v) => actions.patchSettings({ ascii_detail: v })}
+            />
+          )}
           <PageSlider
             label="Exposure"
             value={settings.exposure}

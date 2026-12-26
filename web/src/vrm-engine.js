@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from '@pixiv/three-vrm-animation';
 import { createAvatarVfx, createSnoreSynth } from './avatar-vfx.js';
+import { createAsciiView } from './ascii-view.js';
 
 export const GESTURE_PRESETS = ['wave', 'nod', 'shake', 'bow', 'cheer'];
 
@@ -14,6 +15,8 @@ export const DEFAULT_SETTINGS = {
   exposure: 1.05,
   camera_distance: 1.25,
   camera_y_offset: 0.0,
+  ascii: false, // drawn with terminal characters
+  ascii_detail: 34, // rows of characters
   idle_breathing: true,
   idle_blink: true,
   idle_sway: true,
@@ -138,6 +141,7 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
 
   // Sleep behavior + anime VFX + procedural snore
   const vfx = createAvatarVfx(scene);
+  const asciiView = createAsciiView({ canvas, container });
   const snoreSynth = createSnoreSynth();
   let idleElapsed = 0;
   let forcedSleep = false;
@@ -1282,6 +1286,7 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
 
     controls.update();
     renderer.render(scene, camera);
+    asciiView.draw(dt, agentState === 'working');
 
     frames += 1;
     fpsAccum += dt;
@@ -1300,6 +1305,7 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
     setSettings(patch, reframe = false) {
       Object.assign(settings, patch);
       renderer.toneMappingExposure = settings.exposure;
+      asciiView.set({ on: patch.ascii, detail: patch.ascii_detail });
       if (patch.tts_volume !== undefined) audioVolume = Number(patch.tts_volume) || 0.9;
       if (patch.idle_sleep_enabled === false && !forcedSleep) wakeUp();
       if (patch.idle_sleep_snore === false) snoreSynth.stop();
@@ -1364,6 +1370,11 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
     },
     playVrmaBuffer,
     playGesture,
+    /** Starts one idle move now: glance, tilt, stretch, shift, hands or look_around. */
+    fidget(name, side = 1) {
+      if (!IDLE_ACTIONS.includes(name)) return;
+      idleAction = { name, age: 0, dur: name === 'look_around' ? 3.4 : name === 'stretch' ? 2.8 : 2.4, side };
+    },
     stopAnimation,
     triggerHeadpat,
     triggerPoke,
@@ -1400,6 +1411,7 @@ export function createVrmEngine({ canvas, container, onStatus, onFps, onInspect,
       stopAnimation();
       scene.remove(lookTarget);
       vfx.dispose();
+      asciiView.dispose();
       snoreSynth.dispose();
       ro.disconnect();
       controls.dispose();
