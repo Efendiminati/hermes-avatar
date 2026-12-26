@@ -17,14 +17,14 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .girl import GESTURES, PER_SECOND, Player, feeling_of, load_frames
+from .girl import PER_SECOND, Player, feeling_of, load_frames
 
 logger = logging.getLogger(__name__)
 
 HERE = Path(__file__).resolve().parent
 SAVED_PATH = HERE.parent / "assets" / "terminal.json"  # {"on": bool}
 STATE_PATH = HERE.parent / "assets" / "terminal-state.json"  # what goes on, for the TUI
-FEELINGS = ("happy", "sad", "surprised", "angry", "relaxed")
+FEELINGS = ("happy", "sad")  # the ones she has a pose for
 TERMINALS = ("cli", "tui", "local")
 SLEEP_AFTER_S = 180
 LEAST_ROWS = 14  # rows of the terminal she leaves to the chat and the prompt
@@ -32,7 +32,7 @@ LEAST_ROWS = 14  # rows of the terminal she leaves to the chat and the prompt
 QUESTIONS = ("_approval_state", "_clarify_state", "_sudo_state", "_secret_state", "_connection_state", "_slash_confirm_state",
              "_model_picker_state", "_command_palette_state")
 _READING = ("read", "search", "list", "view", "web", "get", "fetch", "find", "recall")
-USAGE = f"usage: /companion [on | off | {' | '.join(GESTURES)}]"
+USAGE = "usage: /companion [on | off]"
 
 # Imported by the Hermes TUI. It does nothing once the plugin is gone.
 _STUB = """// Written by the hermes-avatar plugin when /companion was turned on. Safe to delete.
@@ -53,12 +53,12 @@ def pose_of(state: dict[str, Any], now: float) -> str:
         return mood
     if state["asleep"] or now - max(state["since"], state["until"]) > SLEEP_AFTER_S:
         return "sleep"
-    return "tired" if time.localtime(now).tm_hour < 6 else "idle"
+    return "idle"
 
 
 def resting() -> dict[str, Any]:
     now = time.time()
-    return {"mood": "idle", "since": now, "until": now, "felt": "", "feltUntil": 0.0, "asleep": False, "play": "", "playAt": 0.0}
+    return {"mood": "idle", "since": now, "until": now, "felt": "", "feltUntil": 0.0, "asleep": False}
 
 
 def is_on() -> bool:
@@ -129,21 +129,12 @@ class Companion:
         action = reaction.get("action")
         if action in ("sleep", "wake"):
             news.update(asleep=action == "sleep", mood="idle", since=now, until=now)
-        move = "headpat" if action == "headpat" else reaction.get("animation")
-        if move in GESTURES:
-            news.update(play=move, playAt=now)
         self.tell(**news)
 
     # /companion ---------------------------------------------------------------------------------
 
     def command(self, raw_args: str) -> str:
         word = raw_args.strip().lower()
-        if word in GESTURES:
-            if not is_on():
-                return "She is not here yet: /companion on"
-            now = time.time()
-            self.tell(play=word, playAt=now, since=now, asleep=False)
-            return f"companion: {word}"
         if word not in ("", "on", "off"):
             return USAGE
         on = word == "on" if word else not is_on()
@@ -152,8 +143,8 @@ class Companion:
         if not on:
             return "The companion is off. /companion on brings her back."
         self._install_widget()
-        self.tell(**{**resting(), "play": "wave", "playAt": time.time()})
-        return f"She is in the terminal. /companion off sends her away. She can also {', '.join(GESTURES)}."
+        self.tell(**resting())
+        return "She is in the terminal. /companion off sends her away."
 
     @staticmethod
     def _install_widget() -> None:
@@ -181,7 +172,6 @@ class Stage:
         self._state = resting()
         self._opened = time.time()
         self._changed = 0.0
-        self._played = self._opened
 
     def window(self) -> Any:
         from prompt_toolkit.layout import Window, WindowAlign
@@ -229,15 +219,12 @@ class Stage:
         except (OSError, ValueError):
             return  # nothing yet, or it is being replaced right now
         self._changed = changed
-        if self._state["playAt"] > self._played:
-            self._played = self._state["playAt"]
-            self._player.play(self._state["play"])
 
     def fit(self, columns: int, rows: int) -> list:
         room = rows - LEAST_ROWS
         if columns < 32 or room < 8:
             return []  # no room for even her face
-        return self._player.picture("large" if room >= 40 and columns >= 80 else "small", room)
+        return self._player.picture(columns - 2, room)
 
 
 def _find_stage() -> None:
@@ -269,7 +256,7 @@ def install(ctx: Any) -> Companion:
     companion = Companion()
     ctx.register_command(
         "companion", companion.command, description="The avatar in the terminal, drawn out of characters",
-        args_hint=f"[on|off|{'|'.join(GESTURES)}]", busy_policy="dispatch",
+        args_hint="[on|off]", busy_policy="dispatch",
     )
     for hook, callback in {
         "pre_llm_call": companion.on_turn, "pre_tool_call": companion.on_tool, "post_tool_call": companion.on_tool_done,

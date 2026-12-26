@@ -11,21 +11,20 @@ Hermes Agent stays the brain and tool runner; the avatar and TTS layer is a down
 - **Model Library & 1-Click Catalog**: drag-and-drop or upload `.vrm` models, or download directly from the built-in catalog (`Annie`, `Andrew`, `Seed-san`, `VRM 1.0 Sample`).
 - **Local Pocket TTS + Real-Time Lip-Sync**: spawns a local `pocket-tts` worker (`127.0.0.1:8766`) with WebAudio `AnalyserNode` formant-band lip-sync (`aa`/`ih`/`ou`), 30+ voices (Kyutai + 19 Animama female `.safetensors` voice states + custom `.safetensors`/`.wav` upload), smart speech mode, and 6 lip-sync sliders.
 - **Auto Emotions & Speech Summarizer**: inline `[mood:*]` tag parser + optional local Ollama classifier/summarizer (`qwen3.5:4b`, `think: false`) driving facial expressions and upper-body posture.
-- **Terminal Companion**: `/companion on` draws her out of colored characters in the Hermes terminal, both the classic one and `hermes --tui`, with the moves of the 3D avatar.
+- **Terminal Companion**: `/companion on` draws her out of colored characters in the Hermes terminal, both the classic one and `hermes --tui`.
 - **Terminal Look**: the same character drawing for the live avatar in Hermes Desktop, with any model.
 - **`avatar_react` Agent Tool**: lets Hermes trigger expressions, anime VFX, sleep/wake, headpat/poke, and gestures/`.vrma` clips directly from tool calls.
 
 ## In the terminal
 
-![Her terminal version waving, thinking, typing, smiling, cheering, stretching, bowing, yawning and sleeping](docs/terminal.gif)
+![Her terminal version waiting, reading, typing, looking sad and sleeping](docs/terminal.gif)
 
 | Command | What it does |
 |---|---|
 | `/companion on` / `/companion off` | brings her or sends her away; off at first, and the choice is remembered |
 | `/companion` | switches between the two |
-| `/companion wave`, `nod`, `shake`, `bow`, `cheer`, `headpat` | that move, once |
 
-She thinks, types while tools run, talks, reacts to the mood of a reply, glances around or stretches when nothing goes on, is tired between midnight and 6, and falls asleep when left alone. `avatar_react` moves her too. She is drawn smaller where there is little room. With several terminals open, all of them follow the session that did something last.
+She thinks, types while tools run, talks, looks happy or sad with the mood of a reply, and falls asleep when left alone. `avatar_react` can make her happy, sad or sleep too. Where there is little room, less of her shows. With several terminals open, all of them follow the session that did something last.
 
 Her frames show the avatar bundled with [pane-pal](https://github.com/Efendiminati/pane-pal), the same companion for Claude Code, not the model picked in Hermes Desktop. For your own model in characters, turn on **Terminal look** in the avatar's settings in Hermes Desktop, or `⌘K` → **Avatar: Toggle Terminal Look**:
 
