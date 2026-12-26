@@ -1739,7 +1739,22 @@ function AvatarPane({ mode = 'pane', orbitUnlocked = true } = {}) {
               checked={settings.click_interactions ?? true}
               onChange={(v) => patchSettings({ click_interactions: v })}
             />
+            <CheckRow
+              label="Terminal look"
+              checked={settings.ascii ?? false}
+              onChange={(v) => patchSettings({ ascii: v })}
+            />
           </div>
+          {settings.ascii && (
+            <SliderRow
+              label="Lines of characters"
+              value={settings.ascii_detail ?? 34}
+              min={16}
+              max={80}
+              step={1}
+              onChange={(v) => patchSettings({ ascii_detail: v })}
+            />
+          )}
           <SliderRow
             label="Sleep after (s)"
             value={settings.idle_sleep_delay_s ?? 30}
@@ -2454,6 +2469,16 @@ export default {
           label: 'Avatar: Toggle Customize Drawer',
           keywords: ['avatar', 'vrm', 'settings', 'customize'],
           run: () => $settingsOpen.set(!$settingsOpen.get()),
+        },
+      },
+      {
+        id: 'ascii',
+        area: PALETTE_AREA,
+        data: {
+          id: 'hermes-avatar.ascii',
+          label: 'Avatar: Toggle Terminal Look',
+          keywords: ['avatar', 'ascii', 'terminal', 'characters', 'look'],
+          run: () => patchSharedSettings({ ascii: !$settings.get().ascii }),
         },
       },
       {

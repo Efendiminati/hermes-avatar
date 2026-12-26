@@ -122,6 +122,14 @@ class TestTtsVoiceAndUploadBounds(unittest.TestCase):
             self.assertEqual(got["tts_pitch"], -2.5)
             self.assertEqual(got["overlay_x"], 42.0)
 
+    def test_terminal_look_is_saved_within_its_range(self) -> None:
+        with patch.object(plugin_api, "SETTINGS_PATH", self.settings_path):
+            self.assertIs(self.client.get("/settings").json()["settings"]["ascii"], False)
+            res = self.client.post("/settings", json={"ascii": True, "ascii_detail": 500})
+            self.assertEqual(res.status_code, 200, res.text)
+            got = self.client.get("/settings").json()["settings"]
+            self.assertEqual((got["ascii"], got["ascii_detail"]), (True, 80.0))
+
     def test_trim_wav_caps_long_sample_under_payload_limit(self) -> None:
         import wave
 

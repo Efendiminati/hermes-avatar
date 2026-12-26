@@ -13,3 +13,5 @@ assets/voices/*.wav
 graphify-out/
 .agent-lock
 assets/settings.json.bak*
+assets/terminal.json
+assets/terminal-state*
