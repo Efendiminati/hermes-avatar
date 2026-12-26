@@ -13,6 +13,22 @@ Hermes Agent stays the brain and tool runner; the avatar and TTS layer is a down
 - **Auto Emotions & Speech Summarizer**: inline `[mood:*]` tag parser + optional local Ollama classifier/summarizer (`qwen3.5:4b`, `think: false`) driving facial expressions and upper-body posture.
 - **`avatar_react` Agent Tool**: lets Hermes trigger expressions, anime VFX, sleep/wake, headpat/poke, and gestures/`.vrma` clips directly from tool calls.
 
+## Screenshots
+
+The avatar's settings in Hermes Desktop:
+
+| Model library | Character appearance |
+|---|---|
+| ![VRM model library with installed and downloadable models, the avatar overlay in the corner](docs/models.png) | ![Per-material tint colors and mesh part toggles](docs/appearance.png) |
+
+**Display, scene, idle and gestures**
+
+![Display mode, camera, idle behavior and VRMA gesture settings](docs/scene.png)
+
+**Voice, lip-sync and auto emotions**
+
+![Voice, lip-sync sliders and Ollama emotion settings](docs/voice.png)
+
 ## Install
 
 ### As a Hermes Plugin (Desktop UI + Backend API + `avatar_react` Tool)
