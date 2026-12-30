@@ -56,7 +56,7 @@ hermes plugins enable hermes-avatar
 Then in Hermes Desktop: `Ctrl+K` / `⌘K` → **Reload desktop plugins** (and restart the gateway so the backend API, the `avatar_react` tool and `/companion` load).
 
 ### Optional Local Backends
-- **Pocket TTS**: place `pocket-tts` / `pocket-tts.exe` in `bin/pocket-tts/` or on `PATH` — the backend auto-starts it on `127.0.0.1:8766` when TTS is used.
+- **Pocket TTS**: place `pocket-tts` / `pocket-tts.exe` in `bin/pocket-tts/` or on `PATH` — the backend auto-starts it on `127.0.0.1:8766` when TTS is used. The `azelma-tr` voice starts a second worker on `127.0.0.1:8767` with the community [Turkish model](https://huggingface.co/alperiox/pocket-tts-turkish); its first use downloads about 400 MB, and sentences fail until that finishes.
 - **Ollama (Auto Emotions / Smart Speech)**: runs against local `http://127.0.0.1:11434/api/chat` (default model `qwen3.5:4b`).
 
 ## Layout
@@ -75,14 +75,15 @@ Then in Hermes Desktop: `Ctrl+K` / `⌘K` → **Reload desktop plugins** (and re
 ## Disclosure
 
 - **Filesystem**: Reads and writes `assets/settings.json`, uploaded/downloaded `.vrm` models (`assets/models/`), `.vrma` clips (`assets/animations/`), custom voice files (`assets/voices/`), and the reaction bridge file (`web/dist/reaction.json`) inside the plugin directory. The terminal companion keeps its state in `assets/terminal.json` and `assets/terminal-state.json`, and the first `/companion on` writes a small loader for `hermes --tui` to `$HERMES_HOME/tui-widgets/hermes-avatar.mjs`; delete that file if you remove the plugin.
-- **Subprocesses**: When TTS is invoked and a `pocket-tts` binary exists in `bin/pocket-tts/` or on `PATH`, spawns `pocket-tts serve --host 127.0.0.1 --port 8766 --language english_2026-04 --default-voice <voice>`.
-- **Network & credentials**: Communicates on localhost with `http://127.0.0.1:8766` (Pocket TTS) and `http://127.0.0.1:11434` (optional local Ollama). Outbound HTTPS requests happen only on explicit user action: downloading a catalog or user-supplied `.vrm` via `POST /models/download`, or Pocket TTS fetching a selected remote `.safetensors` voice state from `downloads.animama.ai`. Collects zero telemetry, requires no API keys or environment variables, and has no self-updater.
+- **Subprocesses**: When TTS is invoked and a `pocket-tts` binary exists in `bin/pocket-tts/` or on `PATH`, spawns `pocket-tts serve --host 127.0.0.1 --port 8766 --language english_2026-04 --default-voice <voice>`, and for `azelma-tr` a second one on port 8767 with `--config hf://alperiox/pocket-tts-turkish/turkish_6l.yaml`.
+- **Network & credentials**: Communicates on localhost with `http://127.0.0.1:8766` and `:8767` (Pocket TTS) and `http://127.0.0.1:11434` (optional local Ollama). Outbound HTTPS requests happen only on explicit user action: downloading a catalog or user-supplied `.vrm` via `POST /models/download`, or Pocket TTS fetching a selected remote `.safetensors` voice state from `downloads.animama.ai`, or the Turkish model and azelma's recording from `huggingface.co` when `azelma-tr` is first used. Collects zero telemetry, requires no API keys or environment variables, and has no self-updater.
 
 ## Credits
 
 - **Terminal frames** — a modified VRM sample model, © 2022 pixiv Inc., VRM Public License 1.0.
 - **[Animama](https://github.com/raymond-van/animama)** (`raymond-van/animama`) — inspiration, the `Annie.vrm` and `Andrew.vrm` VRoid presets in the built-in model catalog, and the 19 `english_2026-04` female Pocket TTS `.safetensors` voice states hosted at `downloads.animama.ai` (CC-BY-4.0 / CSTR VCTK via Kyutai & Animama).
 - **[Kyutai Labs — Pocket TTS](https://github.com/kyutai-labs/pocket-tts)** — local TTS engine.
+- **[Pocket TTS Turkish](https://huggingface.co/alperiox/pocket-tts-turkish)** (`alperiox`, MIT) — the model behind `azelma-tr`.
 - **[Pixiv — `@pixiv/three-vrm` & `@pixiv/three-vrm-animation`](https://github.com/pixiv/three-vrm)** & **[Three.js](https://threejs.org/)** — VRM/VRMA rendering.
 - **VRM Consortium** — `Seed-san` and `VRM1_Constraint_Twist_Sample` (CC0 1.0) catalog models.
 

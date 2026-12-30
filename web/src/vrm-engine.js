@@ -8,6 +8,9 @@ import { createAsciiView } from './ascii-view.js';
 
 export const GESTURE_PRESETS = ['wave', 'nod', 'shake', 'bow', 'cheer'];
 
+// Voices that speak Turkish: Edge's tr-* and the Turkish Pocket TTS ones (azelma-tr).
+export const isTurkishVoice = (v) => v.startsWith('edge:tr-') || v.endsWith('-tr');
+
 export const DEFAULT_SETTINGS = {
   default_model: '',
   background: 'studio',

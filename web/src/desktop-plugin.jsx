@@ -14,6 +14,7 @@ import {
   EXPRESSIONS,
   backgroundCss,
   createVrmEngine,
+  isTurkishVoice,
 } from './vrm-engine.js';
 import { createTtsPlayer } from './tts-player.js';
 import { createTalkBridge, IDLE_TALK_STATE } from './talk-bridge.js';
@@ -34,6 +35,7 @@ const EDGE_VOICES = [
   'edge:AndrewMultilingual', 'edge:BrianMultilingual',
 ];
 const POCKET_VOICES = [
+  'azelma-tr',
   'azelma', 'fantine', 'eve', 'anna', 'jane', 'mary', 'vera', 'eponine',
   'alba', 'cosette', 'marius', 'george', 'charles', 'jean', 'javert', 'michael', 'paul',
 ];
@@ -273,7 +275,8 @@ async function synthesizeSpeech(text, voice) {
       });
       if (res?.audio_b64) return res;
     } catch (err) {
-      if (isEdge) throw err;
+      // The local fallback below only knows the English voices
+      if (isEdge || isTurkishVoice(voice || '')) throw err;
       // Gateway may not have restarted yet; fall back to local pocket-tts server
     }
   }
@@ -1818,7 +1821,7 @@ function AvatarPane({ mode = 'pane', orbitUnlocked = true } = {}) {
                 onClick={() => {
                   $ttsMuted.set(false);
                   const v = String(settings.tts_voice || '');
-                  const sample = v.startsWith('edge:tr-')
+                  const sample = isTurkishVoice(v)
                     ? 'Merhaba! Hermes Avatar ses ve dudak senkronizasyonu hazır.'
                     : v.startsWith('edge:')
                       ? 'Merhaba! Hermes Avatar voice and lip sync are online.'
@@ -1851,8 +1854,15 @@ function AvatarPane({ mode = 'pane', orbitUnlocked = true } = {}) {
                     ))}
                   </optgroup>
                 )}
+                {ttsVoices.some((v) => v.endsWith('-tr')) && (
+                  <optgroup label="Pocket TTS (TR)">
+                    {ttsVoices.filter((v) => v.endsWith('-tr')).map((v) => (
+                      <option key={v} value={v}>{v}</option>
+                    ))}
+                  </optgroup>
+                )}
                 <optgroup label="Pocket TTS (EN)">
-                  {ttsVoices.filter((v) => !v.startsWith('edge:') && !v.startsWith('custom:')).map((v) => (
+                  {ttsVoices.filter((v) => !v.startsWith('edge:') && !v.startsWith('custom:') && !v.endsWith('-tr')).map((v) => (
                     <option key={v} value={v}>{v}</option>
                   ))}
                 </optgroup>
@@ -1872,7 +1882,7 @@ function AvatarPane({ mode = 'pane', orbitUnlocked = true } = {}) {
                     onChange={(e) => patchSettings({ tts_voice_en: e.target.value })}
                     style={selectStyle}
                   >
-                    {ttsVoices.filter((v) => !v.startsWith('edge:tr-')).map((v) => (
+                    {ttsVoices.filter((v) => !isTurkishVoice(v)).map((v) => (
                       <option key={v} value={v}>{v}</option>
                     ))}
                   </select>
@@ -1884,7 +1894,7 @@ function AvatarPane({ mode = 'pane', orbitUnlocked = true } = {}) {
                     onChange={(e) => patchSettings({ tts_voice_tr: e.target.value })}
                     style={selectStyle}
                   >
-                    {ttsVoices.filter((v) => v.startsWith('edge:tr-')).map((v) => (
+                    {ttsVoices.filter(isTurkishVoice).map((v) => (
                       <option key={v} value={v}>{v}</option>
                     ))}
                   </select>

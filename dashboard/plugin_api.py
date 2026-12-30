@@ -115,7 +115,16 @@ POCKET_TTS_VOICES = [
     *ANIMAMA_FEMALE_VOICES.keys(),
     "marius", "george", "charles", "jean", "javert", "michael", "paul",
 ]
+# Kyutai ships no Turkish model, so Turkish runs in a second worker on a community one
+# (alperiox/pocket-tts-turkish, MIT). Its voices are cloned from the recording the worker boots with.
+POCKET_TTS_TR_PORT = 8767
+POCKET_TTS_TR_URL = f"http://{POCKET_TTS_HOST}:{POCKET_TTS_TR_PORT}"
+POCKET_TTS_TR_CONFIG = "hf://alperiox/pocket-tts-turkish/turkish_6l.yaml@13d9b4ad051ce9d5ef5bfb8af9724be01ad2fd31"
+POCKET_TTS_TR_VOICES: dict[str, str] = {
+    "azelma-tr": "hf://kyutai/tts-voices/vctk/p303_023_enhanced.wav",
+}
 _tts_proc: subprocess.Popen | None = None
+_tts_tr_proc: subprocess.Popen | None = None
 _tts_lock = threading.Lock()
 
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -730,12 +739,39 @@ def _find_pocket_tts_bin() -> Path | None:
     return Path(found) if found else None
 
 
-def _pocket_tts_healthy(timeout: float = 1.0) -> bool:
+def _pocket_tts_healthy(timeout: float = 1.0, base_url: str = POCKET_TTS_URL) -> bool:
     try:
-        with urllib.request.urlopen(f"{POCKET_TTS_URL}/health", timeout=timeout) as resp:
+        with urllib.request.urlopen(f"{base_url}/health", timeout=timeout) as resp:
             return resp.status == 200
     except Exception:
         return False
+
+
+def _spawn_pocket_tts(bin_path: Path, port: int, model_args: list[str], voice: str) -> subprocess.Popen:
+    cmd = [
+        str(bin_path),
+        "serve",
+        "--host", POCKET_TTS_HOST,
+        "--port", str(port),
+        *model_args,
+        "--default-voice", voice,
+    ]
+    kwargs: dict[str, Any] = {
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    return subprocess.Popen(cmd, **kwargs)
+
+
+def _wait_pocket_tts(wait_s: float, base_url: str = POCKET_TTS_URL) -> bool:
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        if _pocket_tts_healthy(0.8, base_url):
+            return True
+        time.sleep(0.25)
+    return _pocket_tts_healthy(0.5, base_url)
 
 
 def _ensure_pocket_tts(wait_s: float = 0.0) -> bool:
@@ -753,28 +789,39 @@ def _ensure_pocket_tts(wait_s: float = 0.0) -> bool:
             voice = str(settings.get("tts_voice") or "azelma")
             # --default-voice only accepts built-in catalog names, never Animama URLs or custom:*
             boot_voice = voice if (voice in POCKET_TTS_VOICES and voice not in ANIMAMA_FEMALE_VOICES) else "azelma"
-            cmd = [
-                str(bin_path),
-                "serve",
-                "--host", POCKET_TTS_HOST,
-                "--port", str(POCKET_TTS_PORT),
-                "--language", POCKET_TTS_LANGUAGE,
-                "--default-voice", boot_voice,
-            ]
-            kwargs: dict[str, Any] = {
-                "stdout": subprocess.DEVNULL,
-                "stderr": subprocess.DEVNULL,
-            }
-            if os.name == "nt":
-                kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-            _tts_proc = subprocess.Popen(cmd, **kwargs)
-    if wait_s > 0:
-        deadline = time.monotonic() + wait_s
-        while time.monotonic() < deadline:
-            if _pocket_tts_healthy(0.8):
-                return True
-            time.sleep(0.25)
-    return _pocket_tts_healthy(0.5)
+            _tts_proc = _spawn_pocket_tts(
+                bin_path, POCKET_TTS_PORT, ["--language", POCKET_TTS_LANGUAGE], boot_voice
+            )
+    return _wait_pocket_tts(wait_s)
+
+
+def _ensure_pocket_tts_tr(wait_s: float = 0.0) -> bool:
+    global _tts_tr_proc
+    if _pocket_tts_healthy(0.8, POCKET_TTS_TR_URL):
+        return True
+    with _tts_lock:
+        if _tts_tr_proc is None or _tts_tr_proc.poll() is not None:
+            bin_path = _find_pocket_tts_bin()
+            if not bin_path:
+                return False
+            _tts_tr_proc = _spawn_pocket_tts(
+                bin_path, POCKET_TTS_TR_PORT, ["--config", POCKET_TTS_TR_CONFIG], POCKET_TTS_TR_VOICES["azelma-tr"]
+            )
+    return _wait_pocket_tts(wait_s, POCKET_TTS_TR_URL)
+
+
+def _lower_tr(text: str) -> str:
+    """Lowercase for the Turkish model, which never saw "I" or "İ" in training.
+
+    "I" becomes "ı" only in words with another Turkish letter, so API and Instagram keep their i.
+    """
+    def word(m: re.Match[str]) -> str:
+        w = m.group().replace("İ", "i")
+        if any(c in "ğĞşŞıçÇöÖüÜ" for c in w):
+            w = w.replace("I", "ı")
+        return w.lower()
+
+    return re.sub(r"\w+", word, text)
 
 
 def _clean_tts_text(raw: str) -> str:
@@ -868,7 +915,7 @@ def tts_status() -> dict:
         "binary_found": bin_path is not None,
         "language": POCKET_TTS_LANGUAGE,
         "url": POCKET_TTS_URL,
-        "voices": [*edge_ids, *custom_ids, *POCKET_TTS_VOICES],
+        "voices": [*edge_ids, *custom_ids, *POCKET_TTS_TR_VOICES, *POCKET_TTS_VOICES],
         "edge_voices": edge_ids,
         "custom_voices": [
             {"id": f"custom:{p.name}", "name": p.name, "kind": p.suffix.lower().lstrip("."), "size_bytes": p.stat().st_size}
@@ -933,7 +980,7 @@ def _detect_text_language(text: str) -> str | None:
 
 
 def _voice_language(voice: str) -> str:
-    return "tr" if voice.startswith("edge:tr-") else "en"
+    return "tr" if voice.startswith("edge:tr-") or voice in POCKET_TTS_TR_VOICES else "en"
 
 
 def _voice_is_usable(voice: str) -> bool:
@@ -945,7 +992,7 @@ def _voice_is_usable(voice: str) -> bool:
             return _safe_child(VOICES_DIR, voice[len("custom:"):]).is_file()
         except HTTPException:
             return False
-    return voice in POCKET_TTS_VOICES
+    return voice in POCKET_TTS_VOICES or voice in POCKET_TTS_TR_VOICES
 
 
 def _route_voice_for_text(text: str, voice: str, settings: dict[str, Any]) -> tuple[str, str | None]:
@@ -984,7 +1031,8 @@ def tts_speak(payload: dict[str, Any], request: Request) -> dict:
             "size_bytes": len(mp3_bytes),
             "audio_b64": base64.b64encode(mp3_bytes).decode("ascii"),
         }
-    fields: dict[str, str] = {"text": text}
+    turkish = voice in POCKET_TTS_TR_VOICES
+    fields: dict[str, str] = {"text": _lower_tr(text) if turkish else text}
     files: dict[str, tuple[str, bytes, str]] = {}
     if voice.startswith("custom:"):
         fname = voice[len("custom:"):]
@@ -995,15 +1043,16 @@ def tts_speak(payload: dict[str, Any], request: Request) -> dict:
             port = request.url.port
             loopback_base = f"http://127.0.0.1:{port}" if port else "http://127.0.0.1"
             fields["voice_url"] = f"{loopback_base}/api/plugins/hermes-avatar/voices/file/{path.name}"
-    elif voice:
+    elif voice and not turkish:  # the Turkish worker already boots with its voice
         if voice not in POCKET_TTS_VOICES:
             raise HTTPException(status_code=400, detail=f"Unknown voice: {voice}")
         fields["voice_url"] = ANIMAMA_FEMALE_VOICES.get(voice, voice)
-    if not _ensure_pocket_tts(wait_s=10.0):
+    ready = _ensure_pocket_tts_tr(wait_s=30.0) if turkish else _ensure_pocket_tts(wait_s=10.0)
+    if not ready:
         raise HTTPException(status_code=503, detail="Pocket TTS server is starting or unavailable")
     body, content_type = _encode_multipart(fields, files or None)
     req = urllib.request.Request(
-        f"{POCKET_TTS_URL}/tts",
+        f"{POCKET_TTS_TR_URL if turkish else POCKET_TTS_URL}/tts",
         data=body,
         headers={"Content-Type": content_type},
         method="POST",

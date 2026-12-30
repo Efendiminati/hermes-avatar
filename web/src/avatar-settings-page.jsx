@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useValue } from '@hermes/plugin-sdk';
-import { EXPRESSIONS } from './vrm-engine.js';
+import { EXPRESSIONS, isTurkishVoice } from './vrm-engine.js';
 import { EMOTION_MODELS, classifyEmotion } from './emotion-engine.js';
 
 const cardStyle = {
@@ -883,8 +883,15 @@ export function AvatarSettingsPage({ atoms, actions }) {
                     ))}
                   </optgroup>
                 )}
+                {ttsVoices.some((v) => v.endsWith('-tr')) && (
+                  <optgroup label="Pocket TTS (TR)">
+                    {ttsVoices.filter((v) => v.endsWith('-tr')).map((v) => (
+                      <option key={v} value={v}>{v}</option>
+                    ))}
+                  </optgroup>
+                )}
                 <optgroup label="Pocket TTS (EN)">
-                  {ttsVoices.filter((v) => !v.startsWith('edge:') && !v.startsWith('custom:')).map((v) => (
+                  {ttsVoices.filter((v) => !v.startsWith('edge:') && !v.startsWith('custom:') && !v.endsWith('-tr')).map((v) => (
                     <option key={v} value={v}>{v}</option>
                   ))}
                 </optgroup>
@@ -926,7 +933,7 @@ export function AvatarSettingsPage({ atoms, actions }) {
                   onChange={(e) => actions.patchSettings({ tts_voice_en: e.target.value })}
                   style={inputStyle}
                 >
-                  {ttsVoices.filter((v) => !v.startsWith('edge:tr-')).map((v) => (
+                  {ttsVoices.filter((v) => !isTurkishVoice(v)).map((v) => (
                     <option key={v} value={v}>{v}</option>
                   ))}
                 </select>
@@ -938,7 +945,7 @@ export function AvatarSettingsPage({ atoms, actions }) {
                   onChange={(e) => actions.patchSettings({ tts_voice_tr: e.target.value })}
                   style={inputStyle}
                 >
-                  {ttsVoices.filter((v) => v.startsWith('edge:tr-')).map((v) => (
+                  {ttsVoices.filter(isTurkishVoice).map((v) => (
                     <option key={v} value={v}>{v}</option>
                   ))}
                 </select>

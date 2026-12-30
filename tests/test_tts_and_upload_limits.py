@@ -240,6 +240,46 @@ class TestTtsVoiceAndUploadBounds(unittest.TestCase):
             self.assertEqual(got["tts_voice_en"], "edge:AvaMultilingual")
             self.assertFalse(got["tts_auto_language"])
 
+    def test_azelma_tr_uses_the_turkish_worker(self) -> None:
+        sent: list = []
+
+        def fake_urlopen(req, timeout=60.0):
+            sent.append(req)
+            return _FakeWavResponse(b"RIFFfakewav")
+
+        settings = self._routing_settings(tts_voice="azelma-tr", tts_voice_tr="azelma-tr", tts_voice_en="azelma")
+        with (
+            patch.object(plugin_api, "_load_settings", return_value=settings),
+            patch.object(plugin_api, "_ensure_pocket_tts", return_value=True) as en,
+            patch.object(plugin_api, "_ensure_pocket_tts_tr", return_value=True) as tr,
+            patch("urllib.request.urlopen", side_effect=fake_urlopen),
+        ):
+            res = self.client.post("/tts/speak", json={"text": "Işık açık, API çalışıyor."})
+            self.assertEqual((res.status_code, res.json()["voice"]), (200, "azelma-tr"))
+            self.assertTrue(sent[0].full_url.startswith(plugin_api.POCKET_TTS_TR_URL))
+            self.assertIn("ışık açık, api çalışıyor.".encode(), sent[0].data)
+            self.assertNotIn(b"voice_url", sent[0].data)
+            en.assert_not_called()
+
+            res = self.client.post("/tts/speak", json={"text": "The build is done and it works."})
+            self.assertEqual((res.status_code, res.json()["voice"]), (200, "azelma"))
+            self.assertTrue(sent[1].full_url.startswith(plugin_api.POCKET_TTS_URL))
+            self.assertIn(b"The build is done", sent[1].data)
+            tr.assert_called_once()
+
+    def test_turkish_worker_boots_with_its_model_and_voice(self) -> None:
+        with (
+            patch.object(plugin_api, "_pocket_tts_healthy", return_value=False),
+            patch.object(plugin_api, "_find_pocket_tts_bin", return_value=Path("pocket-tts.exe")),
+            patch.object(plugin_api, "_tts_tr_proc", None),
+            patch("subprocess.Popen") as popen,
+        ):
+            self.assertFalse(plugin_api._ensure_pocket_tts_tr())
+        cmd = popen.call_args.args[0]
+        self.assertEqual(cmd[cmd.index("--port") + 1], "8767")
+        self.assertEqual(cmd[cmd.index("--config") + 1], plugin_api.POCKET_TTS_TR_CONFIG)
+        self.assertNotIn("--language", cmd)
+
     def test_tts_rejects_unknown_edge_voice(self) -> None:
         with patch.object(plugin_api, "_synthesize_edge_tts") as mock_edge:
             res = self.client.post("/tts/speak", json={"text": "test", "voice": "edge:evil-voice"})
