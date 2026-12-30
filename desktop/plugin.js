@@ -30689,7 +30689,7 @@ function createAsciiView({ canvas, container }) {
 }
 
 // src/vrm-engine.js
-var DEFAULT_SETTINGS = {
+var isTurkishVoice = (v) => v.startsWith("edge:tr-") || v.endsWith("-tr"), DEFAULT_SETTINGS = {
   default_model: "",
   background: "studio",
   background_color: "#111318",
@@ -32713,7 +32713,8 @@ function AvatarSettingsPage({ atoms, actions }) {
                     children: [
                       ttsVoices.some((v) => v.startsWith("edge:")) && /* @__PURE__ */ jsx("optgroup", { label: "Edge TTS (TR / Multilingual)", children: ttsVoices.filter((v) => v.startsWith("edge:")).map((v) => /* @__PURE__ */ jsx("option", { value: v, children: v }, v)) }),
                       ttsVoices.some((v) => v.startsWith("custom:")) && /* @__PURE__ */ jsx("optgroup", { label: "Custom", children: ttsVoices.filter((v) => v.startsWith("custom:")).map((v) => /* @__PURE__ */ jsx("option", { value: v, children: v }, v)) }),
-                      /* @__PURE__ */ jsx("optgroup", { label: "Pocket TTS (EN)", children: ttsVoices.filter((v) => !v.startsWith("edge:") && !v.startsWith("custom:")).map((v) => /* @__PURE__ */ jsx("option", { value: v, children: v }, v)) })
+                      ttsVoices.some((v) => v.endsWith("-tr")) && /* @__PURE__ */ jsx("optgroup", { label: "Pocket TTS (TR)", children: ttsVoices.filter((v) => v.endsWith("-tr")).map((v) => /* @__PURE__ */ jsx("option", { value: v, children: v }, v)) }),
+                      /* @__PURE__ */ jsx("optgroup", { label: "Pocket TTS (EN)", children: ttsVoices.filter((v) => !v.startsWith("edge:") && !v.startsWith("custom:") && !v.endsWith("-tr")).map((v) => /* @__PURE__ */ jsx("option", { value: v, children: v }, v)) })
                     ]
                   }
                 ),
@@ -32758,7 +32759,7 @@ function AvatarSettingsPage({ atoms, actions }) {
                     value: settings.tts_voice_en || "edge:EmmaMultilingual",
                     onChange: (e) => actions.patchSettings({ tts_voice_en: e.target.value }),
                     style: inputStyle,
-                    children: ttsVoices.filter((v) => !v.startsWith("edge:tr-")).map((v) => /* @__PURE__ */ jsx("option", { value: v, children: v }, v))
+                    children: ttsVoices.filter((v) => !isTurkishVoice(v)).map((v) => /* @__PURE__ */ jsx("option", { value: v, children: v }, v))
                   }
                 )
               ] }),
@@ -32770,7 +32771,7 @@ function AvatarSettingsPage({ atoms, actions }) {
                     value: settings.tts_voice_tr || "edge:tr-Emel",
                     onChange: (e) => actions.patchSettings({ tts_voice_tr: e.target.value }),
                     style: inputStyle,
-                    children: ttsVoices.filter((v) => v.startsWith("edge:tr-")).map((v) => /* @__PURE__ */ jsx("option", { value: v, children: v }, v))
+                    children: ttsVoices.filter(isTurkishVoice).map((v) => /* @__PURE__ */ jsx("option", { value: v, children: v }, v))
                   }
                 )
               ] })
@@ -33079,6 +33080,7 @@ var ID = "hermes-avatar", EDGE_VOICES = [
   "edge:AndrewMultilingual",
   "edge:BrianMultilingual"
 ], POCKET_VOICES = [
+  "azelma-tr",
   "azelma",
   "fantine",
   "eve",
@@ -33240,7 +33242,7 @@ async function synthesizeSpeech(text, voice) {
       });
       if (res?.audio_b64) return res;
     } catch (err) {
-      if (isEdge) throw err;
+      if (isEdge || isTurkishVoice(voice || "")) throw err;
     }
   if (isEdge)
     throw new Error("Edge TTS requires the Hermes plugin backend");
@@ -34596,7 +34598,7 @@ function AvatarPane({ mode = "pane", orbitUnlocked = !0 } = {}) {
                       type: "button",
                       onClick: () => {
                         $ttsMuted.set(!1);
-                        let v = String(settings.tts_voice || ""), sample = v.startsWith("edge:tr-") ? "Merhaba! Hermes Avatar ses ve dudak senkronizasyonu haz\u0131r." : v.startsWith("edge:") ? "Merhaba! Hermes Avatar voice and lip sync are online." : "Hello! Hermes Avatar voice and lip sync are online.";
+                        let v = String(settings.tts_voice || ""), sample = isTurkishVoice(v) ? "Merhaba! Hermes Avatar ses ve dudak senkronizasyonu haz\u0131r." : v.startsWith("edge:") ? "Merhaba! Hermes Avatar voice and lip sync are online." : "Hello! Hermes Avatar voice and lip sync are online.";
                         ttsRef.current?.speakText(sample);
                       },
                       style: miniBtnStyle,
@@ -34615,7 +34617,8 @@ function AvatarPane({ mode = "pane", orbitUnlocked = !0 } = {}) {
                       children: [
                         ttsVoices.some((v) => v.startsWith("edge:")) && /* @__PURE__ */ jsx2("optgroup", { label: "Edge TTS (TR / Multilingual)", children: ttsVoices.filter((v) => v.startsWith("edge:")).map((v) => /* @__PURE__ */ jsx2("option", { value: v, children: v }, v)) }),
                         ttsVoices.some((v) => v.startsWith("custom:")) && /* @__PURE__ */ jsx2("optgroup", { label: "Custom", children: ttsVoices.filter((v) => v.startsWith("custom:")).map((v) => /* @__PURE__ */ jsx2("option", { value: v, children: v }, v)) }),
-                        /* @__PURE__ */ jsx2("optgroup", { label: "Pocket TTS (EN)", children: ttsVoices.filter((v) => !v.startsWith("edge:") && !v.startsWith("custom:")).map((v) => /* @__PURE__ */ jsx2("option", { value: v, children: v }, v)) })
+                        ttsVoices.some((v) => v.endsWith("-tr")) && /* @__PURE__ */ jsx2("optgroup", { label: "Pocket TTS (TR)", children: ttsVoices.filter((v) => v.endsWith("-tr")).map((v) => /* @__PURE__ */ jsx2("option", { value: v, children: v }, v)) }),
+                        /* @__PURE__ */ jsx2("optgroup", { label: "Pocket TTS (EN)", children: ttsVoices.filter((v) => !v.startsWith("edge:") && !v.startsWith("custom:") && !v.endsWith("-tr")).map((v) => /* @__PURE__ */ jsx2("option", { value: v, children: v }, v)) })
                       ]
                     }
                   )
@@ -34637,7 +34640,7 @@ function AvatarPane({ mode = "pane", orbitUnlocked = !0 } = {}) {
                         value: settings.tts_voice_en || "edge:EmmaMultilingual",
                         onChange: (e) => patchSettings({ tts_voice_en: e.target.value }),
                         style: selectStyle,
-                        children: ttsVoices.filter((v) => !v.startsWith("edge:tr-")).map((v) => /* @__PURE__ */ jsx2("option", { value: v, children: v }, v))
+                        children: ttsVoices.filter((v) => !isTurkishVoice(v)).map((v) => /* @__PURE__ */ jsx2("option", { value: v, children: v }, v))
                       }
                     )
                   ] }),
@@ -34649,7 +34652,7 @@ function AvatarPane({ mode = "pane", orbitUnlocked = !0 } = {}) {
                         value: settings.tts_voice_tr || "edge:tr-Emel",
                         onChange: (e) => patchSettings({ tts_voice_tr: e.target.value }),
                         style: selectStyle,
-                        children: ttsVoices.filter((v) => v.startsWith("edge:tr-")).map((v) => /* @__PURE__ */ jsx2("option", { value: v, children: v }, v))
+                        children: ttsVoices.filter(isTurkishVoice).map((v) => /* @__PURE__ */ jsx2("option", { value: v, children: v }, v))
                       }
                     )
                   ] })
